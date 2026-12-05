@@ -798,6 +798,15 @@ test("the check round: the model compares its answer with what it found, and the
   } finally {
     await quiet.close();
   }
+  // A model with thinking levels: the level goes to Ollama by name, and the check round can have its own.
+  const levels = await startServer({}, { chat: { url: ollama.url(), model: "chatty:latest", check: "always", think: "xhigh", checkThink: "low" } });
+  try {
+    ollama.chats.length = 0;
+    await ask(levels.url, "checker-right");
+    assert.deepEqual(ollama.chats.map((request) => request.think), ["xhigh", "xhigh", "low"]);
+  } finally {
+    await levels.close();
+  }
   // The check round with a thinking budget of its own, smaller than the chat's.
   const brief = await startServer({}, { chat: { url: ollama.url(), model: "chatty:latest", check: "always", checkThinkBudget: 10 } });
   try {
@@ -825,6 +834,11 @@ test("the check round: the model compares its answer with what it found, and the
   }
   writeConfig();
 });
+
+/** The first line of the one saved file in a folder of eval answers. */
+function checkedLines0(folder) {
+  return JSON.parse(fs.readFileSync(path.join(folder, fs.readdirSync(folder)[0]), "utf8").split("\n")[0]);
+}
 
 test("arviro eval asks each model the questions through the chat and measures the answers", async () => {
   writeConfig({ chat: { url: ollama.url(), maxRounds: 2 } });
@@ -882,6 +896,8 @@ test("arviro eval asks each model the questions through the chat and measures th
   assert.equal(checkedRun.code, 0, checkedRun.stderr);
   assert.match(checkedRun.stdout, /\n +1\. .*facts 1\/2 \(missing: based on the library\) +check changed the answer \(facts before: 0\/2\)/);
   assert.match(checkedRun.stdout, /seconds +checked +check changed +check set aside +facts before check\n/);
+  assert.match(checkedRun.stdout, /\nsettings: check not-found; thinking as the model likes, at most 4000 tokens\n/);
+  assert.deepEqual(checkedLines0(path.join(fixture.root, "eval-check")).settings, { check: "not-found", think: null, thinkBudget: 4000, checkThink: null, checkThinkBudget: 4000, numPredict: 8192, maxRounds: 2 });
   assert.match(checkedRun.stdout, /\nchecker +2 +2 +50% .* 2 +2 +0 +0%\n/);
   const checkedLines = fs.readFileSync(path.join(fixture.root, "eval-check", fs.readdirSync(path.join(fixture.root, "eval-check"))[0]), "utf8").trim().split("\n").map((line) => JSON.parse(line));
   assert.equal(checkedLines[1].firstAnswer, "I could not find that in the library.");

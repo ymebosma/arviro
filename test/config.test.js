@@ -123,6 +123,16 @@ test("invalid configurations are rejected with a clear message", () => {
   assert.equal(own.checkThink, false);
   assert.equal(own.checkThinkBudget, 800);
   assert.throws(() => normalizeConfig({ sources: { library: { path: "x" } }, chat: { checkThinkBudget: -1 } }), /chat\.checkThinkBudget/);
+  // Thinking is on, off, or a level by name for a model that has levels.
+  const think = (value) => normalizeConfig({ sources: { library: { path: "x" } }, chat: { think: value, checkThink: value } }).chat;
+  assert.equal(think(undefined).think, null);
+  assert.equal(think(true).think, true);
+  assert.equal(think(false).think, false);
+  assert.equal(think("false").think, false, "off as text is off, not a level");
+  assert.equal(think("XHigh").think, "xhigh");
+  assert.equal(think("low").checkThink, "low");
+  assert.throws(() => think("very high"), /chat\.think is true, false, or the name of a thinking level/);
+  assert.throws(() => normalizeConfig({ sources: { library: { path: "x" } }, chat: { checkThink: "x-1" } }), /chat\.checkThink is true, false/);
   assert.throws(() => normalizeConfig({ sources: { "Bad Id": { path: "x" } } }), ConfigError);
   assert.throws(() => normalizeConfig({ sources: { maps: { path: "x" } } }), /reserved/);
   assert.throws(() => normalizeConfig({ sources: { docs: {} } }), /path is required/);

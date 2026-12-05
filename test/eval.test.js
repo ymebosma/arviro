@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import test, { after } from "node:test";
 import { fileURLToPath } from "node:url";
-import { askedInstead, asksBack, factsIn, formatRow, formatSummary, loadEvalQuestions, saveEval, saysNotFound, spread, summarize } from "../src/eval.js";
+import { askedInstead, asksBack, factsIn, formatRow, formatSettings, formatSummary, loadEvalQuestions, saveEval, saysNotFound, spread, summarize } from "../src/eval.js";
 
 const folder = fs.mkdtempSync(path.join(os.tmpdir(), "arviro-eval-test-"));
 after(() => fs.rmSync(folder, { recursive: true, force: true }));
@@ -142,4 +142,12 @@ test("the check round is scored: the facts before it next to the facts after it"
   // Without a check round the table has no columns for it.
   const plain = [row({})];
   assert.doesNotMatch(formatSummary([{ model: "m", run: 1, rows: plain, summary: summarize("m", plain) }]), /checked/);
+});
+
+test("the settings of a run are said in words", () => {
+  const base = { check: "always", think: "xhigh", thinkBudget: 12000, checkThink: "xhigh", checkThinkBudget: 12000 };
+  assert.equal(formatSettings(base), "check always; thinking xhigh, at most 12000 tokens");
+  assert.equal(formatSettings({ ...base, checkThink: false, checkThinkBudget: 0 }), "check always; thinking xhigh, at most 12000 tokens; in the check round off, no limit");
+  assert.equal(formatSettings({ ...base, check: "off", think: true, checkThink: false }), "check off; thinking on, at most 12000 tokens");
+  assert.equal(formatSettings({ ...base, think: null, checkThink: null, thinkBudget: 0, checkThinkBudget: 0 }), "check always; thinking as the model likes, no limit");
 });
