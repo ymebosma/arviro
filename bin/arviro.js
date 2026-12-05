@@ -7,7 +7,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { createArviro } from "../src/arviro.js";
 import { ConfigError, loadConfig, userBinDir } from "../src/config.js";
 import { createEmbedder } from "../src/embeddings.js";
-import { formatRow, formatSummary, loadEvalQuestions, MAX_RUNS, runEval, saveEval } from "../src/eval.js";
+import { evalSettings, formatRow, formatSettings, formatSummary, loadEvalQuestions, MAX_RUNS, runEval, saveEval } from "../src/eval.js";
 import { createGuard } from "../src/guard.js";
 import { startHttpServer } from "../src/http.js";
 import { buildIndex } from "../src/indexer.js";
@@ -230,6 +230,7 @@ async function evaluate(config, rest, options) {
       },
     });
     print(`\n${formatSummary(results)}`);
+    print(`settings: ${formatSettings(evalSettings(config))}`);
     for (const saved of saveEval(results, options.save ? path.resolve(options.save) : path.join(config.dataDir, "evals"))) print(`answers: ${saved}`);
   } finally {
     arviro.close();

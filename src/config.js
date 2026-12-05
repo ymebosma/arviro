@@ -66,6 +66,19 @@ function toolPath(configured, name, baseDir) {
   return findExecutable(name);
 }
 
+/**
+ * A thinking setting: unset (null), on or off, or the name of a level that Ollama passes to a model that has
+ * levels. "true" and "false" as text mean on and off.
+ */
+function thinkSetting(value, name) {
+  if (value == null) return null;
+  if (typeof value !== "string") return Boolean(value);
+  const level = value.trim().toLowerCase();
+  if (level === "true" || level === "false") return level === "true";
+  if (!/^[a-z]{2,20}$/.test(level)) throw new ConfigError(`${name} is true, false, or the name of a thinking level such as "low" or "high".`);
+  return level;
+}
+
 function asObject(value, label) {
   if (value == null) return {};
   if (typeof value !== "object" || Array.isArray(value)) throw new ConfigError(`${label} must be an object.`);
@@ -407,14 +420,15 @@ export function normalizeConfig(raw, { configPath = null } = {}) {
     timeoutSeconds: Number(chatInput.timeoutSeconds ?? 600),
     // Tokens of thinking per round before Arviro stops it and asks for a search or an answer; 0 means no limit.
     thinkBudget: Number(chatInput.thinkBudget ?? 4000),
-    // null leaves thinking to the model; false switches it off for models that can (Ollama's `think`).
-    think: chatInput.think == null ? null : Boolean(chatInput.think),
+    // null leaves thinking to the model; false switches it off for models that can (Ollama's `think`); a level
+    // name ("low", "high", "xhigh") is passed on as it is, for models that have levels.
+    think: thinkSetting(chatInput.think, "chat.think"),
     maxRounds: Number(chatInput.maxRounds ?? 6),
     // A check round on the answer: "off", "not-found" (only after an answer that says something was not found) or "always".
     check: String(chatInput.check ?? "not-found"),
     // Thinking in the check round: on or off (unset: as chat.think) and its budget (unset: chat.thinkBudget).
     // Measured: without thinking the check gains less and the model does its checking in the answer.
-    checkThink: chatInput.checkThink == null ? null : Boolean(chatInput.checkThink),
+    checkThink: thinkSetting(chatInput.checkThink, "chat.checkThink"),
     checkThinkBudget: chatInput.checkThinkBudget == null ? null : Number(chatInput.checkThinkBudget),
   };
   if (!Number.isInteger(chat.numCtx) || chat.numCtx < 1024) throw new ConfigError("chat.numCtx must be a whole number of at least 1024.");

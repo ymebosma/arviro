@@ -158,6 +158,21 @@ export function summarize(model, rows) {
 
 export const MAX_RUNS = 20;
 
+/** The chat settings that decide what a run measures, to tell saved runs apart. */
+export function evalSettings(config) {
+  const { check, think, thinkBudget, checkThink, checkThinkBudget, numPredict, maxRounds } = config.chat;
+  return { check, think, thinkBudget, checkThink: checkThink ?? think, checkThinkBudget, numPredict, maxRounds };
+}
+
+/** "check always; thinking xhigh, at most 12000 tokens; in the check round high, at most 4000 tokens" */
+export function formatSettings(settings) {
+  const level = (value) => (value === null ? "as the model likes" : value === true ? "on" : value === false ? "off" : value);
+  const budget = (tokens) => (tokens > 0 ? `at most ${tokens} tokens` : "no limit");
+  const parts = [`check ${settings.check}`, `thinking ${level(settings.think)}, ${budget(settings.thinkBudget)}`];
+  if (settings.check !== "off" && (settings.checkThink !== settings.think || settings.checkThinkBudget !== settings.thinkBudget)) parts.push(`in the check round ${level(settings.checkThink)}, ${budget(settings.checkThinkBudget)}`);
+  return parts.join("; ");
+}
+
 /**
  * Ask every question to every model, one after the other, `runs` times per model. Each question is its own
  * conversation and its own guard session, so one question's calls do not count against the next.
@@ -181,7 +196,7 @@ export async function runEval({ getArviro, guard, version, models, questions, ru
         rows.push(row);
         onRow(row, index, run);
       }
-      results.push({ model, run, rows, summary: summarize(model, rows) });
+      results.push({ model, run, rows, summary: summarize(model, rows), settings: evalSettings(config) });
     }
   }
   return results;
@@ -213,9 +228,10 @@ export function spread(summaries) {
 /** Write the rows of each model and run, answers included, as JSON lines in `folder`. Returns the files written. */
 export function saveEval(results, folder, stamp = new Date().toISOString().replace(/[:.]/g, "-")) {
   fs.mkdirSync(folder, { recursive: true });
-  return perModel(results).flatMap(([model, runs]) => runs.map(({ run, rows, summary }) => {
+  return perModel(results).flatMap(([model, runs]) => runs.map(({ run, rows, summary, settings }) => {
     const file = path.join(folder, `${stamp}-${model.replace(/[^A-Za-z0-9._-]+/g, "_")}${runs.length > 1 ? `-run${run}` : ""}.jsonl`);
-    fs.writeFileSync(file, `${[{ summary, ...(runs.length > 1 ? { run, runs: runs.length } : {}) }, ...rows].map((row) => JSON.stringify(row)).join("\n")}\n`);
+    const first = { summary, ...(runs.length > 1 ? { run, runs: runs.length } : {}), ...(settings ? { settings } : {}) };
+    fs.writeFileSync(file, `${[first, ...rows].map((row) => JSON.stringify(row)).join("\n")}\n`);
     return file;
   }));
 }
