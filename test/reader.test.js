@@ -85,6 +85,24 @@ test("a PDF with a text copy is read from the copy, so pages match the search re
   assert.doesNotMatch(whole.text, /more:/);
 });
 
+test("a PDF that is too large to convert is read from its text copy, and refused without one", async () => {
+  // Sparse files of 65 MB: the size counts, not the content.
+  const withCopy = path.join(fixture.library, "guides/documents/emergency-guide.pdf");
+  const original = fs.readFileSync(withCopy);
+  const without = path.join(fixture.library, "manuals/huge.pdf");
+  try {
+    fs.truncateSync(withCopy, 65 * 1024 * 1024);
+    const result = await readDocument(source, "guides/documents/emergency-guide.pdf", { offset: 2, pdftotext });
+    assert.match(result.text, /2\.1: Page two explains evacuation routes/);
+    fs.writeFileSync(without, "%PDF-1.4\n");
+    fs.truncateSync(without, 65 * 1024 * 1024);
+    await assert.rejects(readDocument(source, "manuals/huge.pdf", { pdftotext }), /This PDF is too large to read\./);
+  } finally {
+    fs.writeFileSync(withCopy, original);
+    fs.rmSync(without, { force: true });
+  }
+});
+
 test("failures of pdftotext do not reveal where files are", async () => {
   const broken = path.join(fixture.root, "bin/pdftotext-broken");
   const failure = await readDocument(source, "manuals/checklist.pdf", { pdftotext: broken }).catch((error) => error);
