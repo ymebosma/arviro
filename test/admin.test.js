@@ -742,6 +742,7 @@ test("the check round: the model compares its answer with what it found, and the
     assert.deepEqual(lastRequest.map((message) => message.role), ["system", "user", "assistant", "tool", "assistant", "user", "assistant", "tool"]);
     assert.equal(lastRequest[4].content, "I could not find that in the library.");
     assert.ok(isCheck(lastRequest[5]));
+    assert.match(lastRequest[5].content, /repeat your answer unchanged\. Write only the answer; do not mention this check\.\)$/, "the answer should start with the answer, not with a remark about the check");
     assert.ok(ollama.chats[2].tools, "the check may look things up");
     // ...and neither is kept in the conversation of the page: the lookups and the final answer are.
     const kept = found.events.filter((event) => event.type === "message").map((event) => event.message);
