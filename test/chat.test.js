@@ -195,9 +195,71 @@ test("checkCitations leaves the answer's own list lines alone", () => {
   assert.deepEqual(check("Answer.\n\nSources:\n- Page 99: Imaginary Handbook\n- Imaginary Handbook (see the note; it is the default)"), ["Page 99: Imaginary Handbook", "Imaginary Handbook (see the note; it is the default)"]);
 });
 
+test("checkCitations tells sources from the answer's bullets, quoted sentences, section references and shortened paths", () => {
+  const known = createLedger();
+  known.record("search_library", { source: "offline", query: "stove" }, JSON.stringify({ source: "offline", results: [
+    { title: "stove manual", excerpt: "The flame should burn blue.", read: { source: "offline", path: "manuals/kitchen/appliances/stove-manual-2021.pdf" } },
+    { title: "exr ig 2", excerpt: "Router Configuration", read: { source: "offline", path: "router/exr-ig-2.pdf" } },
+  ] }));
+  known.record("read_document", { source: "offline", path: "router/exr-ig-2.pdf", offset: 10 }, "source: offline\npath: router/exr-ig-2.pdf\npage 10\n10.1 | 3.2.2 Router Configuration");
+  const check = (answer) => checkCitations(answer, known, { sources: [{ id: "offline", description: "Manuals and handbooks" }] });
+  // A line that names its source itself: the list after it is the answer going on.
+  assert.deepEqual(check("De vlam:\n\n- **Bron:** stove manual, pagina 12\n- **Blauw brandend** – de vlam krijgt genoeg lucht\n- **Geel brandend** – te weinig lucht"), []);
+  assert.deepEqual(check("**Bron:** stove manual, pagina 2:\n- Minimum voor overleving: **7,5 liter p/p/d**\n- Minimum voor gezondheid en hygiëne: **20 liter p/p/d** (zelfde pagina, tabel 1)"), []);
+  // ...but a made-up source on that line is still named, and so is a list under a line that only says "Sources:".
+  assert.deepEqual(check("**Bron:** Imaginary Handbook, pagina 2:\n- Minimum: **7,5 liter**"), ["Imaginary Handbook, pagina 2"]);
+  assert.deepEqual(check("Antwoord.\n\n**Bronnen:**\n- stove manual\n- Imaginary Handbook"), ["Imaginary Handbook"]);
+  // A sentence in quotation marks is a line from a document, also in translation; a title in quotation marks is not.
+  assert.deepEqual(check('Antwoord.\n\nBronnen:\n- stove manual\n- "De vlam hoort rustig en blauw te branden."\n- „De vlam brandt blauw." (p. 3)'), []);
+  assert.deepEqual(check('Antwoord.\n\nBronnen:\n- "Imaginary Handbook of Stoves"'), ['"Imaginary Handbook of Stoves"']);
+  // A section of a document that was read, with its heading and a printed page number.
+  assert.deepEqual(check("Antwoord.\n\nBronnen:\n- Hoofdstuk 3.2.2 – Router Configuration (pagina 44)\n- Section 4"), []);
+  assert.deepEqual(check("Antwoord.\n\nBronnen:\n- Chapter 3 of the Imaginary Handbook"), ["Chapter 3 of the Imaginary Handbook"]);
+  // A path with the middle left out.
+  assert.deepEqual(check("Antwoord.\n\nBron: manuals/.../stove-manual-2021.pdf en manuals/kitchen/…/stove-manual-2021.pdf en manuals/kitchen/...2021.pdf"), []);
+  assert.deepEqual(check("Zie other/.../stove-manual-2021.pdf, manuals/.../other-manual-2021.pdf en router/....pdf"), ["other/.../stove-manual-2021.pdf", "manuals/.../other-manual-2021.pdf", "router/....pdf"]);
+});
+
+test("checkCitations: a line that describes and then lists, remarks, labels, and paths that a text showed", () => {
+  const known = createLedger();
+  known.record("search_library", { source: "offline", query: "tv" }, JSON.stringify({ source: "offline", results: [
+    { title: "README", excerpt: "Books in this folder:\n- folder/documents/some-handbook.pdf (large)\n- folder/documents/other.pdf", read: { source: "offline", path: "folder/README.md" } },
+    { title: "tv manual a", excerpt: "x", read: { source: "offline", path: "tv/tv-manual-a.pdf" } },
+    { title: "Device", snippet: "x", read: { source: "wiki", path: "/kiwix/content/book_2026-01/Device" } },
+  ] }));
+  known.record("read_document", { source: "offline", path: "tv/tv-manual-a.pdf", offset: 20 }, "source: offline\npath: tv/tv-manual-a.pdf\npage 20\n20.1 | Router Configuration");
+  const check = (answer, ledgerToUse = known) => checkCitations(answer, ledgerToUse, { sources: [{ id: "offline", description: "Manuals and handbooks" }] });
+  // A sources line that describes and ends in a colon opens the list under it; the description is not judged.
+  assert.deepEqual(check("Antwoord.\n\nSource: offline library, TV manuals:\n- tv/tv-manual-a.pdf, p. 20\n- tv/made-up.pdf, p. 3"), ["tv/made-up.pdf"]);
+  // A line that names a known source and ends in a colon is followed by what that source says.
+  assert.deepEqual(check("**Bron:** tv manual a, pagina 2:\n- Minimum: **7,5 liter**\n- Maximum: **20 liter** (zelfde pagina)"), []);
+  // A document that a folder's list named, or that was too large to open, exists.
+  const answer = "Het boek staat in de bibliotheek als folder/documents/some-handbook.pdf, maar het is te groot om te openen.";
+  assert.deepEqual(check(answer), []);
+  const refused = createLedger();
+  refused.record("read_document", { source: "offline", path: "folder/documents/some-handbook.pdf" }, "read_document could not do this: This PDF is too large to read.");
+  assert.deepEqual(check(answer, refused), []);
+  refused.record("read_document", { source: "offline", path: "folder/documents/missing.pdf" }, "read_document could not do this: This document does not exist.");
+  assert.deepEqual(check("Zie folder/documents/missing.pdf.", refused), ["folder/documents/missing.pdf"], "a read that was refused for another reason shows nothing");
+  // Sentences about the sources, the source of the item before, a section with its kind as a label, a table.
+  assert.deepEqual(check([
+    "Antwoord.", "", "### Bron", "- tv manual a",
+    "- Het bovenstaande is een vertaling",
+    "- De exacte adressen en openingstijden staan er niet in",
+    "- De pagina over storingen (p. 329) bevestigt dat de lamp knippert",
+    "- Achtergrond/training: ibid., p. 260 (hoofdstuk 4)",
+    "- **Section:** Chapter 3.2.2 – Router Configuration (page 10)",
+    '- table 9.1, PDF p. 2 (lines 2.4–2.11), "Title of the table"',
+  ].join("\n")), []);
+  // A link with a slash at its end; an organisation or a site with a slash is not a file.
+  assert.deepEqual(check("Zie /kiwix/content/book_2026-01/Device/ en kijk verder op Railway app/site.nl of 3G/4.5G."), []);
+  // Made-up sources are still named, also with a remark in brackets that holds a verb.
+  assert.deepEqual(check("Antwoord.\n\nBronnen:\n- Imaginary Handbook\n- other/made-up.pdf\n- Imaginary Guide (it is the default)\n- Site.gov/made-up.html"), ["other/made-up.pdf", "Site.gov/made-up.html", "Imaginary Handbook", "Imaginary Guide (it is the default)"]);
+});
+
 test("checkCitations is linear in the length of the answer", () => {
   const known = ledger();
-  for (const hostile of ["a/".repeat(200_000), `${"x".repeat(400_000)}/`, `Sources: ${"; a".repeat(100_000)}`, "/".repeat(400_000), `x/${")".repeat(20_000)}`, `(${"(".repeat(200_000)}a/b.md`, `Sources: ${"word ".repeat(100_000)}`, `Sources: ${'"a '.repeat(100_000)}`, `Sources: ${"(pagina ".repeat(100_000)}`, `Sources: ${"p. 1, ".repeat(100_000)}`, `Sources: ${"a1".repeat(200_000)}`, `Sources: ${"*a ".repeat(100_000)}`, `Sources: ${")".repeat(400_000)}`, `Sources: ${"p. 1: \"a\"; ".repeat(20_000)}`, `${"Sources x\n".repeat(50_000)}`, `Sources: ${"**".repeat(200_000)}`, `Sources: ${"0".repeat(400_000)}`, `Sources: ${"safe water at home ".repeat(50_000)}`, `Sources:\n${"- note: x\n".repeat(50_000)}`, "](".repeat(200_000), `Sources: ${".../".repeat(100_000)}a.pdf`, `Sources: ${"a: b - c (d, ".repeat(50_000)}`]) {
+  for (const hostile of ["a/".repeat(200_000), `${"x".repeat(400_000)}/`, `Sources: ${"; a".repeat(50_000)}`, "/".repeat(400_000), `x/${")".repeat(20_000)}`, `(${"(".repeat(200_000)}a/b.md`, `Sources: ${"word ".repeat(100_000)}`, `Sources: ${'"a '.repeat(100_000)}`, `Sources: ${"(pagina ".repeat(100_000)}`, `Sources: ${"p. 1, ".repeat(100_000)}`, `Sources: ${"a1".repeat(200_000)}`, `Sources: ${"*a ".repeat(100_000)}`, `Sources: x:\n${"- a b c d is e\n".repeat(30_000)}`, `${"a/b.c.d.e ".repeat(40_000)}`, `Sources:\n${"- ibid x\n".repeat(40_000)}`, `a/${"...".repeat(100_000)}b.md`, `${"a/...b.md ".repeat(40_000)}`, `Sources: ${'"a b c." ; '.repeat(40_000)}`, `Sources:\n${"- hoofdstuk 1 2 3\n".repeat(12_000)}`, `Sources: ${")".repeat(400_000)}`, `Sources: ${"p. 1: \"a\"; ".repeat(20_000)}`, `${"Sources x\n".repeat(50_000)}`, `Sources: ${"**".repeat(200_000)}`, `Sources: ${"0".repeat(400_000)}`, `Sources: ${"safe water at home ".repeat(50_000)}`, `Sources:\n${"- note: x\n".repeat(50_000)}`, "](".repeat(200_000), `Sources: ${".../".repeat(100_000)}a.pdf`, `Sources: ${"a: b - c (d, ".repeat(50_000)}`]) {
     const started = Date.now();
     checkCitations(hostile, known);
     assert.ok(Date.now() - started < 1500, `took ${Date.now() - started} ms`);

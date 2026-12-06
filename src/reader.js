@@ -70,7 +70,10 @@ export async function pdfToText(pdftotext, file, { firstPage = null, lastPage = 
   }
 }
 
-/** The pages `first` up to and including `last` of a PDF, from its text copy when it has one. */
+/**
+ * The pages `first` up to and including `last` of a PDF, from its text copy when it has one.
+ * The size limit is for the conversion: a PDF of any size is read from its text copy, as it is indexed from it.
+ */
 async function pdfPages(source, rootReal, real, first, last, pdftotext) {
   const copy = textCopyOf(real);
   const copyReal = copy && realPathOrNull(copy);
@@ -78,6 +81,7 @@ async function pdfPages(source, rootReal, real, first, last, pdftotext) {
     const text = fs.readFileSync(copyReal, "utf8");
     if (text.includes("\f")) return text.split("\f").slice(first - 1, last);
   }
+  if (fs.statSync(real).size > MAX_PDF_BYTES) throw new UserInputError("This PDF is too large to read.");
   const pages = (await pdfToText(pdftotext, real, { firstPage: first, lastPage: last })).split("\f");
   if (!pages.at(-1).trim()) pages.pop(); // pdftotext ends every page with a form feed
   return pages;
@@ -106,7 +110,6 @@ export async function readDocument(source, requestedPath, { offset = 1, limit = 
   const output = [`source: ${source.id}`, `path: ${relative}`];
 
   if (extension === ".pdf") {
-    if (stat.size > MAX_PDF_BYTES) throw new UserInputError("This PDF is too large to read.");
     // One page more than is shown, to know whether the document continues.
     const pages = await pdfPages(source, rootReal, real, offset, offset + PDF_PAGES_PER_READ, pdftotext);
     let emitted = 0;

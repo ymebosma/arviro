@@ -9,6 +9,26 @@ const TOOL_SEARCH = "search_library";
 const TOOL_READ = "read_document";
 // A sources item longer than this is a sentence about the sources, not a source.
 const PROSE_WORDS = 25;
+// A path with "..." in it: at most this many parts, and an end long enough to tell a file by ("2021.pdf").
+const MAX_PATH_PARTS = 4;
+const MIN_PATH_END = 5;
+// A quotation of this many words, or one that ends as a sentence, is a line from a document, not a title.
+const QUOTED_SENTENCE_WORDS = 8;
+// What a path in an answer can end in when it is a file: document, data, picture and archive types.
+const FILE_EXTENSIONS = new Set([
+  "pdf", "md", "txt", "html", "htm", "csv", "tsv", "json", "xml", "yaml", "yml", "log", "rtf", "doc", "docx", "odt", "epub",
+  "xls", "xlsx", "ods", "ppt", "pptx", "odp", "jpg", "jpeg", "png", "gif", "svg", "webp", "mp3", "mp4", "zip", "7z", "3gp", "zim",
+]);
+// "ibid., p. 260": the source of the item before it.
+const SAME_SOURCE = new Set(["ibid", "ibidem", "idem"]);
+// A verb early in an item of this many words makes it a sentence about the sources, not a source.
+const PROSE_VERBS = new Set([
+  "is", "are", "was", "were", "has", "have", "contains", "confirms", "states", "says", "mentions", "describes", "gives", "shows",
+  "zijn", "waren", "heeft", "hebben", "staat", "staan", "bevat", "bevatten", "bevestigt", "noemt", "beschrijft", "geeft", "toont", "ontbreekt", "ontbreken",
+  "ist", "sind", "hat", "haben", "steht", "stehen", "enthalt",
+]);
+const PROSE_VERB_WORDS = 5;
+const PROSE_VERB_WITHIN = 8;
 // What a read or a search result showed holds the title the document prints (on its first page, in a page
 // header), which can differ from its file name. This much text per result is kept, as rows of three words.
 const SHOWN_CHARS = 30_000;
@@ -24,7 +44,7 @@ function strip(text, set, { start = true, end = true } = {}) {
 }
 
 const normalPath = (value) => {
-  let text = strip(strip(String(value || "").trim(), "/", { end: false }), ".:", { start: false });
+  let text = strip(strip(String(value || "").trim(), "/", { end: false }), ".:/", { start: false });
   try { text = decodeURIComponent(text); } catch {}
   return text.toLowerCase();
 };
@@ -71,6 +91,11 @@ export function createLedger() {
             if (Number.isInteger(first) && Number.isInteger(last)) positions.ranges.push([first, last]);
           }
         }
+      }
+      // A document that is too large to open is still there, and the tool said so.
+      if (name === TOOL_READ && args.source && args.path && refused && String(text).includes("too large")) {
+        const item = { source: String(args.source), path: String(args.path), title: null };
+        if (!seen.has(key(item))) seen.set(key(item), item);
       }
       if (name === TOOL_SEARCH) {
         let parsed = null;
@@ -154,6 +179,10 @@ function trimPiece(raw) {
 
 // Words that say where something is in a document, or what kind of thing it is, not which document it is.
 const LINE_WORDS = new Set(["line", "lines", "regel", "regels", "zeile", "zeilen"]);
+const SECTION_WORDS = new Set([
+  "hoofdstuk", "chapter", "sectie", "section", "paragraaf", "kapitel", "abschnitt",
+  "tabel", "table", "tabelle", "figuur", "figure", "fig", "afbeelding", "abbildung", "bijlage", "appendix", "annex", "anhang",
+]);
 const POINTER_WORDS = new Set(["pagina", "paginas", "page", "pages", "p", "pp", "blz", "s", "seite", "seiten", ...LINE_WORDS]);
 const POINTER_JOINERS = new Set(["en", "and", "tot", "to", "t", "m", "und", "bis", "et", "a"]);
 const GENERIC_WORDS = new Set([
@@ -240,6 +269,28 @@ function pointerWithQuote(item) {
   return isPointer(item.slice(0, colon)) && QUOTE_MARKS.includes(rest[0]);
 }
 
+/** Whether a text is a section reference and nothing else: "Hoofdstuk 3.2.2", "Chapter 4", "section 2.1". */
+function isSectionPointer(text) {
+  const words = normalizeComparable(text).split(" ");
+  const number = (word) => /^\d{1,4}$/.test(word);
+  // Also with its kind as a label in front: "Section: Chapter 3.2.2".
+  return SECTION_WORDS.has(words[0]) && words.some(number) && words.every((word) => SECTION_WORDS.has(word) || number(word));
+}
+
+/** Whether an item is a sentence in quotation marks, with at most a short pointer behind it: "The flame burns blue." (p. 3) */
+function isQuotedSentence(item) {
+  const closer = { "\"": "\"", "“": "”", "„": "”", "«": "»" }[item[0]];
+  if (!closer) return false;
+  let end = item.indexOf(closer, 1);
+  // „De vlam brandt blauw." closes with a plain mark as often as with the curly one.
+  if (end < 0 && closer !== "\"") end = item.indexOf("\"", 1);
+  if (end < 0) return false;
+  const quoted = item.slice(1, end).trim();
+  const words = normalizeComparable(quoted).split(" ").length;
+  const rest = normalizeComparable(item.slice(end + 1)).split(" ").filter(Boolean).length;
+  return rest <= 3 && (words >= QUOTED_SENTENCE_WORDS || (words >= 3 && ".!?".includes(quoted.at(-1))));
+}
+
 /** The pages and lines an item points to: the numbers right after "page", "p.", "regel" and the like, as { number, kind }. */
 function pointerNumbers(item) {
   const numbers = [];
@@ -320,7 +371,33 @@ export function checkCitations(answer, ledger, { sources = [] } = {}) {
     // ".../documents/manual.pdf": the model left the beginning out.
     for (const lead of [".../", "…/", "../", "./"]) while (wanted.startsWith(lead)) wanted = wanted.slice(lead.length);
     if (!wanted) return false;
-    return paths.some((candidate) => candidate === wanted || candidate.endsWith(`/${wanted}`) || wanted.endsWith(`/${candidate}`));
+    if (paths.some((candidate) => candidate === wanted || candidate.endsWith(`/${wanted}`) || wanted.endsWith(`/${candidate}`))) return true;
+    // "manuals/.../stove-manual.pdf", "manuals/kitchen/...2021.pdf": the model left the middle out. The parts
+    // have to stand in a known path in that order, with its beginning and a recognisable end.
+    const mark = wanted.includes("...") ? "..." : wanted.includes("…") ? "…" : null;
+    if (!mark) return false;
+    const parts = wanted.split(mark, MAX_PATH_PARTS + 1);
+    if (parts.length > MAX_PATH_PARTS || parts.at(-1).length < MIN_PATH_END) return false;
+    return paths.some((candidate) => {
+      if (!candidate.startsWith(parts[0]) || !candidate.endsWith(parts.at(-1))) return false;
+      let from = parts[0].length;
+      for (const part of parts.slice(1)) {
+        const at = candidate.indexOf(part, from);
+        if (at < 0) return false;
+        from = at + part.length;
+      }
+      return true;
+    });
+  };
+  /** A path the tools showed: of a known document, with or without the source id in front, or written out in a text they showed. */
+  const shownPath = (piece) => {
+    const withoutSource = [...sourceIds].some((id) => piece.toLowerCase().startsWith(`${id}/`)) ? piece.slice(piece.indexOf("/") + 1) : piece;
+    if (knownPath(piece) || knownPath(withoutSource)) return true;
+    // A folder's list or an index file that names the document: the path stands word for word in what was shown.
+    const row = normalizeComparable(piece).split(" ");
+    if (row.length < 3) return false;
+    for (let at = 0; at + 2 < row.length; at += 1) if (!ledger.phrases.has(`${row[at]} ${row[at + 1]} ${row[at + 2]}`)) return false;
+    return true;
   };
   // A set, so that an answer with very many made-up items stays linear.
   const unverified = new Set();
@@ -330,11 +407,11 @@ export function checkCitations(answer, ledger, { sources = [] } = {}) {
   for (const raw of text.split(PIECE_SPLIT)) {
     const piece = trimPiece(raw);
     if (!piece.includes("/") || /^[a-z][a-z0-9+.-]*:\/\//i.test(piece)) continue;
-    // An extension begins with a letter (".pdf", ".md"; ".7z" and ".3gp" are the exceptions): "3G/3.75G" is not a file.
-    const looksLikeDocument = /\.(?:[a-z][a-z0-9]{0,4}|7z|3gp)$/i.test(piece) || piece.startsWith("/kiwix/") || piece.startsWith("kiwix/");
+    // A file has an extension of a kind of file: "3G/3.75G" and "Agency/Site.gov" are not documents.
+    const dot = piece.lastIndexOf(".");
+    const looksLikeDocument = (dot > piece.lastIndexOf("/") && FILE_EXTENSIONS.has(piece.slice(dot + 1).toLowerCase())) || piece.startsWith("/kiwix/") || piece.startsWith("kiwix/");
     if (!looksLikeDocument) continue;
-    const withoutSource = [...sourceIds].some((id) => piece.toLowerCase().startsWith(`${id}/`)) ? piece.slice(piece.indexOf("/") + 1) : piece;
-    if (!knownPath(piece) && !knownPath(withoutSource)) flag(piece);
+    if (!shownPath(piece)) flag(piece);
   }
 
   // The closing sources line, item by item.
@@ -342,10 +419,10 @@ export function checkCitations(answer, ledger, { sources = [] } = {}) {
   const index = lines.findLastIndex((line) => SOURCES_LINE.test(line));
   if (index < 0) return [...unverified];
   const head = lines[index].replace(SOURCES_LINE, "");
-  const items = head.split(/;| \| /).map((item) => item.trim());
+  const bullets = [];
   for (const line of lines.slice(index + 1)) {
     const bullet = line.match(/^\s*(?:[-*•]|\d+[.)])\s+(.*)$/);
-    if (bullet) items.push(bullet[1].trim());
+    if (bullet) bullets.push(bullet[1].trim());
     else if (line.trim()) break;
   }
   const titleNamed = (candidate, pageNumbers) => {
@@ -362,30 +439,40 @@ export function checkCitations(answer, ledger, { sources = [] } = {}) {
     for (let at = 0; at + 2 < row.length; at += 1) if (!ledger.phrases.has(`${row[at]} ${row[at + 1]} ${row[at + 2]}`)) return false;
     return true;
   };
-  for (const item of items.map((value) => strip(strip(value, "*_ \t(", { end: false }), "*_. \t", { start: false })).filter(Boolean)) {
-    if (NONE_ITEM.test(item)) continue;
+  const clean = (value) => strip(strip(value, "*_ \t(", { end: false }), "*_. \t", { start: false });
+  /** What an item of the sources block is: "named" (a source the tools showed), "remark" (no source at all) or "unknown". */
+  const judge = (item) => {
+    if (NONE_ITEM.test(item)) return "remark";
     // A label that introduces something ("Recommendation per person per day:") names no source.
-    if (item.endsWith(":")) continue;
+    if (item.endsWith(":")) return "remark";
+    // A sentence in quotation marks is a line quoted from a document, perhaps in translation, not a title.
+    if (isQuotedSentence(item)) return "remark";
     // The end of a remark in brackets that held a semicolon: "... (192.168.1.1; this is the default)".
     let open = 0;
     for (const character of item) open += character === "(" ? 1 : character === ")" ? -1 : 0;
-    if (open < 0) continue;
+    if (open < 0) return "remark";
     const pieces = item.split(PIECE_SPLIT).map(trimPiece);
     // A path in the item was judged above: known, or already pointed out.
-    if (pieces.some((piece) => piece.includes("/") && (knownPath(piece) || unverified.has(piece)))) continue;
+    if (pieces.some((piece) => piece.includes("/") && shownPath(piece))) return "named";
+    if (pieces.some((piece) => unverified.has(piece))) return "remark";
     const plain = normalizeComparable(item);
     const words = plain.split(" ");
-    // Not a source at all: a note, a quotation, a cross-reference, or a whole sentence.
-    if (REMARKS.some((remark) => plain === remark || plain.startsWith(`${remark} `)) || words.length > PROSE_WORDS) continue;
+    // Not a source at all: a note, a quotation, a cross-reference, a whole sentence, or a sentence that says
+    // something about the sources ("the above is a translation", "the opening hours are not in it").
+    if (REMARKS.some((remark) => plain === remark || plain.startsWith(`${remark} `)) || words.length > PROSE_WORDS) return "remark";
+    if (words.some((word) => SAME_SOURCE.has(word))) return "remark";
+    // What stands in brackets is a remark about a source, not what the item is.
+    const outside = normalizeComparable(withoutBrackets(item)).split(" ");
+    if (outside.length >= PROSE_VERB_WORDS && outside.slice(0, PROSE_VERB_WITHIN).some((word) => PROSE_VERBS.has(word))) return "remark";
     const itemWords = contentWords(item);
     const numbers = pointerNumbers(item);
     const pageNumbers = new Set(numbers.map((pointer) => pointer.number));
     const named = heads(item).some((candidate) => titleNamed(candidate, pageNumbers) || printedTitle(candidate))
       // A title in quotation marks or in italics, whatever is around it: Wikipedia (Nederlandstalig), artikel "Gouda".
       || quotedParts(item.replaceAll("**", "*")).map((part) => contentWords(part)).some((quoted) => quoted.size && knownNames.some((names) => names.size === quoted.size && [...quoted].every((word) => names.has(word))))
-      // A page or line of a document that was read, written as an item of its own, or as a label with a quotation
-      // from that page behind it: **Page 23:** "Open the address in a browser."
-      || (ledger.read.size > 0 && (isPointer(item) || pointerWithQuote(item)))
+      // A page, line or section of a document that was read, written as an item of its own, or as a label with a
+      // quotation from that page behind it: **Page 23:** "Open the address in a browser.", "Hoofdstuk 3.2 – Setup".
+      || (ledger.read.size > 0 && (isPointer(item) || pointerWithQuote(item) || heads(item).some(isSectionPointer)))
       // Pages or lines that a read did show: the document, under another name (a translated title).
       || (numbers.length > 0 && numbers.every((pointer) => ledger.showed(pointer.number, pointer.kind)))
       // A map source: there is no document, the model says what it searched for.
@@ -394,7 +481,16 @@ export function checkCitations(answer, ledger, { sources = [] } = {}) {
       || (words.some((word) => sourceWords.has(word)) && [...itemWords].every((word) => sourceWords.has(word) || /^\d+$/.test(word)))
       // Nothing that names anything: "the offline library", "local documents".
       || !itemWords.size;
-    if (!named) flag(item);
-  }
+    return named ? "named" : "unknown";
+  };
+
+  // A source named on the sources line itself may end in a colon, with what it says after it.
+  const inline = head.split(/;| \| /).map((item) => clean(strip(item.trim(), ":", { start: false }))).filter(Boolean);
+  const listed = bullets.map(clean).filter(Boolean);
+  // Which of the two holds the sources? Under a line that only says "Sources:", the list. Under a line that names
+  // its source itself ("**Bron:** manual, page 12"), the list is the answer going on. A line that describes and
+  // ends in a colon ("Source: offline library, TV manuals:") opens the list, when the list holds a known source.
+  const describes = strip(head.trim(), "*_ \t", { start: false }).endsWith(":") && listed.some((item) => judge(item) === "named");
+  for (const item of !inline.length || describes ? listed : inline) if (judge(item) === "unknown") flag(item);
   return [...unverified];
 }
