@@ -6,6 +6,7 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import { ConfigError, createAdmin } from "./admin.js";
 import { createChat } from "./chat.js";
 import { chunkWriter, completion, conversationFrom, MODEL_IDS, modelList, turnParts } from "./completions.js";
+import { createMemory } from "./conversations.js";
 import { createMcpServer, SERVER_NAME } from "./mcp.js";
 import { ServiceError, UserInputError } from "./text.js";
 
@@ -61,8 +62,10 @@ export function startHttpServer(arviro, { guard, version, log = () => {}, admin:
     current = next;
     if (previous !== next) previous.close();
   };
-  const admin = settings.admin ? createAdmin({ getArviro: () => current, replace, guard, version, log, ...adminOptions }) : null;
-  const chat = createChat({ getArviro: () => current, guard, version, log, ...(adminOptions.fetchImpl ? { fetchImpl: adminOptions.fetchImpl } : {}) });
+  // The conversations of the Chat tab and of the chat endpoints are saved when chat.remember says where.
+  const memory = createMemory({ getArviro: () => current, log, ...(adminOptions.fetchImpl ? { fetchImpl: adminOptions.fetchImpl } : {}) });
+  const admin = settings.admin ? createAdmin({ getArviro: () => current, replace, guard, version, log, memory, ...adminOptions }) : null;
+  const chat = createChat({ getArviro: () => current, guard, version, log, memory, ...(adminOptions.fetchImpl ? { fetchImpl: adminOptions.fetchImpl } : {}) });
   // One HTTP connection is one guard session. Clients keep a connection open during a chat turn,
   // so a model that loops is slowed down without affecting other users.
   const connections = new WeakMap();
@@ -244,6 +247,7 @@ export function startHttpServer(arviro, { guard, version, log = () => {}, admin:
         port,
         replace,
         current: () => current,
+        memory,
         close: () => new Promise((done) => {
           server.close(() => done());
           server.closeAllConnections();

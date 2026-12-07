@@ -25,9 +25,10 @@ const blank = (schema) => z.preprocess((value) => (value === null || value === "
  * @param {"all"|"public"} options.scope   "public" hides private sources
  * @param {object} options.guard           see guard.js
  * @param {string} [options.sessionKey]    calls with the same key share one repeat-guard window
+ * @param {{ source: string, path: string }[]} [options.exclude]  documents a search leaves out (see arviro.search)
  * @param {(message: string) => void} [options.log]
  */
-export function createMcpServer(arviro, { scope = "all", guard, sessionKey = scope, version = "0.0.0", log = () => {} }) {
+export function createMcpServer(arviro, { scope = "all", guard, sessionKey = scope, version = "0.0.0", log = () => {}, exclude = [] }) {
   const sources = arviro.sources(scope);
   if (!sources.length) throw new Error("No sources are configured for this scope.");
   const allIds = sources.map((source) => source.id);
@@ -75,7 +76,7 @@ export function createMcpServer(arviro, { scope = "all", guard, sessionKey = sco
       limit: blank(z.coerce.number().int().min(1).max(1000).optional()).describe("Maximum number of results (default 5, at most 10)."),
     },
     annotations,
-  }, (args) => respond(TOOL_SEARCH, args, async () => JSON.stringify(await arviro.search(args, scope), null, 2)));
+  }, (args) => respond(TOOL_SEARCH, args, async () => JSON.stringify(await arviro.search(args, scope, { exclude }), null, 2)));
 
   if (readableIds.length) {
     server.registerTool(TOOL_READ, {

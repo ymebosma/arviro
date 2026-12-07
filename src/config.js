@@ -85,6 +85,20 @@ function asObject(value, label) {
   return value;
 }
 
+/** chat.remember: per scope the id of the document source that keeps its conversations. */
+function rememberSetting(value, sources) {
+  const input = asObject(value, "chat.remember");
+  const remember = {};
+  for (const [scope, id] of Object.entries(input)) {
+    if (scope !== "all" && scope !== "public") throw new ConfigError(`chat.remember.${scope}: the scopes are "all" and "public".`);
+    if (id == null || id === false || id === "") continue;
+    const source = sources[String(id)];
+    if (!source || source.type !== "documents") throw new ConfigError(`chat.remember.${scope}: "${id}" is not a document source under "sources".`);
+    remember[scope] = source.id;
+  }
+  return remember;
+}
+
 function documentSource(id, raw, baseDir) {
   const entry = asObject(raw, `sources.${id}`);
   if (!entry.path) throw new ConfigError(`sources.${id}.path is required.`);
@@ -438,6 +452,9 @@ export function normalizeConfig(raw, { configPath = null } = {}) {
     writeThink: thinkSetting(chatInput.writeThink, "chat.writeThink"),
     writeThinkBudget: chatInput.writeThinkBudget == null ? null : Number(chatInput.writeThinkBudget),
     writeNumPredict: chatInput.writeNumPredict == null ? null : Number(chatInput.writeNumPredict),
+    // The document source in which the conversations of a scope are saved ("all": the Chat tab and /v1; "public":
+    // /public/v1), so that a later conversation can find them. Unset: that scope is not remembered.
+    remember: rememberSetting(chatInput.remember, sources),
   };
   if (!Number.isInteger(chat.numCtx) || chat.numCtx < 1024) throw new ConfigError("chat.numCtx must be a whole number of at least 1024.");
   if (!Number.isInteger(chat.numPredict) || chat.numPredict < 256) throw new ConfigError("chat.numPredict must be a whole number of at least 256.");

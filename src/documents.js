@@ -116,10 +116,11 @@ export function createDocumentSearch(db) {
    * @param {string[]} options.corpora      source ids to search
    * @param {string|null} options.pathPrefix  only this folder (or this exact file)
    * @param {number|null} options.minSemanticScore  passages without a literal term match need at least this similarity
+   * @param {string[]} options.excludePaths  documents (by path) to leave out
    * @returns {{ results: object[], embeddingMismatch: boolean }}  embeddingMismatch: the index holds no
    *   embeddings of the query vector's size, so only literal matches were used
    */
-  function search({ query, queryVector = null, limit = 8, corpora = [], pathPrefix = null, minSemanticScore = null }) {
+  function search({ query, queryVector = null, limit = 8, corpora = [], pathPrefix = null, minSemanticScore = null, excludePaths = [] }) {
     const queryTerms = tokensFor(query);
     const filters = [];
     const filterValues = [];
@@ -136,12 +137,17 @@ export function createDocumentSearch(db) {
       const values = [prefix, [...folder].length, folder];
       filterValues.push(...values, ...values);
     }
+    if (excludePaths.length) {
+      filters.push(`s.path NOT IN (${excludePaths.map(() => "?").join(",")})`);
+      filterValues.push(...excludePaths);
+    }
     const inFolder = (value) => {
       const lowered = asciiLower(value);
       return lowered === prefix || lowered.startsWith(folder);
     };
     const isAllowed = (source) => (!corpora.length || corpora.includes(source.corpus))
-      && (!prefix || inFolder(source.path) || inFolder(source.content_path));
+      && (!prefix || inFolder(source.path) || inFolder(source.content_path))
+      && !excludePaths.includes(source.path);
 
     // One read transaction, so the cached embeddings and the rows fetched below belong to the same state of the index.
     db.exec("BEGIN");

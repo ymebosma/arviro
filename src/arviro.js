@@ -13,6 +13,7 @@ import { guessLanguage, languageName, normalizeComparable, normalizePathPrefix, 
 
 const POLICY = Object.freeze({
   found: `These results are locations, not answers. If the excerpt is not enough, read only the single most relevant result with ${TOOL_READ}, passing its \`read\` arguments unchanged.`,
+  foundConversation: `These results are earlier conversations, not documents. What the user said in them is theirs; an earlier answer of the assistant is not proof: check a fact from it in another source. If the excerpt is not enough, read only the single most relevant result with ${TOOL_READ}, passing its \`read\` arguments unchanged.`,
   foundMaps: "Copy names, coordinates and distances exactly as given; do not calculate distances yourself.",
   none: "Nothing relevant was found in this source. Treat that as the result: tell the user it is not in this source. Do not keep trying synonyms, translations or other sources unless the user asks.",
   unavailable: "This source could not be searched. Tell the user; do not retry.",
@@ -94,7 +95,7 @@ export function createArviro(config, { embedder = createEmbedder(config.embeddin
     }
   }
 
-  async function searchDocuments(source, query, pathPrefix, limit, warnings) {
+  async function searchDocuments(source, query, pathPrefix, limit, warnings, exclude) {
     const { db, documents } = openIndex();
     let prefix = normalizePathPrefix(pathPrefix);
     let inferred = false;
@@ -113,6 +114,7 @@ export function createArviro(config, { embedder = createEmbedder(config.embeddin
       corpora: [source.id],
       pathPrefix: activePrefix || null,
       minSemanticScore: config.search.minSemanticScore,
+      excludePaths: exclude.filter((item) => item.source === source.id).map((item) => item.path),
     });
     let found = run(prefix);
     if (!found.results.length && inferred) {
@@ -120,16 +122,18 @@ export function createArviro(config, { embedder = createEmbedder(config.embeddin
       found = run("");
     }
     if (!sameModel || found.embeddingMismatch) warnings.push(WARNING.staleIndex);
+    // A source that keeps conversations (chat.remember) says so with every result.
+    const remembered = Object.values(config.chat.remember).includes(source.id);
     const results = found.results.map((item) => ({
       title: item.title,
-      kind: item.kind,
+      kind: remembered ? "conversation" : item.kind,
       ...(item.page ? { page: item.page } : {}),
       ...(item.lines ? { lines: item.lines } : {}),
       excerpt: item.excerpt,
       read: { source: source.id, path: item.path, offset: item.page || item.lineStart || 1 },
     }));
     const evidence = buildEvidence(query, found.results.map((item) => ({ source: source.id, title: item.title, path: item.path })));
-    return { results, evidence, appliedPathPrefix: prefix || null, policy: results.length ? POLICY.found : POLICY.none };
+    return { results, evidence, appliedPathPrefix: prefix || null, policy: !results.length ? POLICY.none : remembered ? POLICY.foundConversation : POLICY.found };
   }
 
   async function searchKiwix(source, query, limit, warnings) {
@@ -166,15 +170,17 @@ export function createArviro(config, { embedder = createEmbedder(config.embeddin
    * Search one source.
    * @param {{ query: string, source: string, pathPrefix?: string, limit?: number }} request
    * @param {"all"|"public"} scope
+   * @param {{ exclude?: { source: string, path: string }[] }} [options]  documents to leave out: the conversation
+   *   the question comes from (chat.remember)
    */
-  async function search({ query, source: sourceId, pathPrefix = "", limit = 5 }, scope = "all") {
+  async function search({ query, source: sourceId, pathPrefix = "", limit = 5 }, scope = "all", { exclude = [] } = {}) {
     const source = resolveSource(sourceId, scope);
     const text = String(query || "").trim();
     if (text.length < 2 || text.length > 500) throw new UserInputError("The query must be between 2 and 500 characters.");
     const maximum = clampInteger(limit, 1, 10, 5);
     const warnings = [];
     let outcome;
-    if (source.type === "documents") outcome = await searchDocuments(source, text, pathPrefix, maximum, warnings);
+    if (source.type === "documents") outcome = await searchDocuments(source, text, pathPrefix, maximum, warnings, exclude);
     else if (source.type === "kiwix") outcome = await searchKiwix(source, text, maximum, warnings);
     else {
       const results = openIndex().osm.search(text, { limit: maximum, regions: Object.keys(source.regions) });
