@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { createArviro } from "../src/arviro.js";
 import { listFolders } from "../src/admin.js";
 import { CURATED, CURATED_LANGUAGES, curatedFor, parseCatalogueFeed, parseGeofabrikIndex, regionIdFor } from "../src/catalogue.js";
-import { fillAssistantName } from "../src/chat.js";
+import { checkCitations, createLedger, fillAssistantName, outsideCode } from "../src/chat.js";
 import { loadConfig, normalizeConfig } from "../src/config.js";
 import { addFileDownload, addMapDownload, addZimDownload, homeRelative, readRawConfig, removeDownload, setDocumentSource, writeRawConfig } from "../src/configfile.js";
 import { createGuard } from "../src/guard.js";
@@ -22,6 +22,20 @@ const kiwixTools = startFakeKiwixTools();
 const configPath = path.join(fixture.root, "admin-config.json");
 let server;
 let ollama;
+// What a model that makes something writes: a page with a label inside its code that looks like a sources line.
+const PAGE = `\`\`\`html
+<!DOCTYPE html>
+<html><body><h1>Cooling a burn</h1><p>Cool the burn under lukewarm running water for ten minutes.</p>
+<p>Take off rings and watches, cover the burn loosely with a clean cloth and keep the person warm.</p>
+<script>
+const steps = [
+  { text: "Hold the burn under the tap.",
+source: "Imaginary Guide, page 3" },
+];
+</script></body></html>
+\`\`\`
+
+Based on manuals/first-aid.md. The passage does not say how warm the water should be in degrees.`;
 
 /**
  * A stand-in for Ollama: /api/tags lists the models, /api/pull streams progress and then adds the model,
@@ -47,6 +61,46 @@ function startFakeOllama() {
         const finish = () => { line({ role: "assistant", content: "" }, true); res.end(); };
         const search = (query) => { line({ role: "assistant", content: "", tool_calls: [{ function: { name: "search_library", arguments: { source: "library", query } } }] }); finish(); };
         const fromArviro = String(last.content || "").startsWith("(Note from Arviro");
+        const noteIs = (start) => last.role === "user" && String(last.content).startsWith(`(Note from Arviro, not the user: ${start}`);
+        // The round that sorts the request (chat.write): the "maker" models say that something is to be made; "unsorted" fails.
+        if (noteIs("do not answer yet")) {
+          if (request.model === "unsorted") { res.write(`${JSON.stringify({ error: "the runner stopped" })}\n`); return res.end(); }
+          line({ role: "assistant", content: request.model.startsWith("maker") ? "MAKE" : "ASK" });
+          return finish();
+        }
+        // "maker" looks one thing up, says it is ready and writes a page in the write round. "maker-eager" writes the
+        // page in a gather round; "maker-searcher" never stops searching; "maker-thinker" thinks on and on in the
+        // write round while it may think; "maker-silent" gives nothing there while it may think; "maker-long" runs out of room;
+        // "maker-none" writes that the library does not have it, and finds it when asked to check.
+        if (request.model.startsWith("maker")) {
+          const question = request.messages.find((message) => message.role === "user").content;
+          const looked = request.messages.some((message) => message.role === "tool");
+          if (request.messages.some((message) => message.role === "user" && String(message.content).startsWith("(Note from Arviro, not the user: check your answer"))) {
+            if (last.role !== "tool") return search("cooling a burn");
+            line({ role: "assistant", content: PAGE });
+            return finish();
+          }
+          if (request.model === "maker-none" && noteIs("now make what the user asked for")) { line({ role: "assistant", content: "I could not find that in the library." }); return finish(); }
+          if (noteIs("the user asks you to make") || (request.tools && !fromArviro)) {
+            if (request.model === "maker-searcher") return search(`burn ${request.messages.length}`);
+            if (!looked) return search(question);
+            line({ role: "assistant", content: request.model === "maker-eager" ? PAGE : "READY" });
+            return finish();
+          }
+          if (request.think !== false && request.model === "maker-thinker") {
+            for (let index = 0; index < 50; index += 1) line({ role: "assistant", content: "", thinking: "hmm " });
+            return finish();
+          }
+          if (request.think !== false && request.model === "maker-silent") return finish();
+          if (request.model === "maker-long") {
+            line({ role: "assistant", content: PAGE.slice(0, 120) });
+            res.write(`${JSON.stringify({ model: request.model, message: { role: "assistant", content: "" }, done: true, done_reason: "length" })}\n`);
+            return res.end();
+          }
+          line({ role: "assistant", content: PAGE.slice(0, 40) });
+          line({ role: "assistant", content: PAGE.slice(40) });
+          return finish();
+        }
         // "rescuer" searches, then ends its turn without an answer; asked again with excerpts, it answers.
         if (request.model === "rescuer") {
           if (last.role === "user" && !fromArviro) return search(last.content);
@@ -836,6 +890,140 @@ test("the check round: the model compares its answer with what it found, and the
   writeConfig();
 });
 
+test("the writing step: a request to make something is gathered for first and written in a round of its own", async () => {
+  const types = (events) => events.map((event) => event.type);
+  const answerOf = (events) => events.filter((event) => event.type === "message" && event.message.role === "assistant").at(-1).message.content;
+  const turnOf = (events) => events.find((event) => event.type === "turn");
+  const notes = (events) => events.filter((event) => event.type === "note").map((event) => event.text);
+  const lastNote = (request) => String(request.messages.at(-1).content).slice(0, 140);
+  const ask = (base, model, content = "Make a page that shows how to cool a burn.") => chatTurn(base, { messages: [{ role: "user", content }], model });
+  const writing = await startServer({}, { chat: { url: ollama.url(), model: "chatty:latest", check: "always", write: "auto", writeThink: "low", writeNumPredict: 4096, maxRounds: 3 } });
+  try {
+    ollama.chats.length = 0;
+    const made = await ask(writing.url, "maker");
+    assert.equal(made.status, 200);
+    assert.equal(answerOf(made.events), PAGE);
+    assert.deepEqual(types(made.events), ["note", "message", "tool", "toolResult", "message", "token", "retry", "token", "token", "message", "turn", "done"], JSON.stringify(made.events));
+    assert.match(notes(made.events)[0], /asks to make something.*\(chat\.write\)/);
+    assert.equal(turnOf(made.events).made, true);
+    assert.equal(turnOf(made.events).checked, false, "what was made is not written again by a check round");
+    // Four requests: what kind of request, a lookup, "ready", and the write round.
+    assert.equal(ollama.chats.length, 4);
+    const [sort, gather, ready, write] = ollama.chats;
+    assert.match(lastNote(sort), /^\(Note from Arviro, not the user: do not answer yet and do not call a tool/);
+    assert.equal(sort.think, false);
+    assert.equal(sort.options.num_predict, 16);
+    assert.deepEqual(sort.tools, gather.tools, "the same request as the round that follows, with a note behind it");
+    assert.deepEqual(sort.messages.slice(0, -1), gather.messages.slice(0, -1));
+    assert.match(lastNote(gather), /^\(Note from Arviro, not the user: the user asks you to make something\. Do not write it yet/);
+    assert.equal(gather.think, undefined, "the gather rounds think as the chat does");
+    assert.equal(gather.options.num_predict, 8192);
+    assert.deepEqual(ready.messages.slice(-2).map((message) => message.role), ["tool", "user"]);
+    assert.match(lastNote(ready), /the user asks you to make something/);
+    assert.match(lastNote(write), /^\(Note from Arviro, not the user: now make what the user asked for/);
+    assert.equal(write.tools, undefined, "the write round has no tools");
+    assert.equal(write.think, "low");
+    assert.equal(write.options.num_predict, 4096);
+    assert.ok(!write.messages.some((message) => message.content === "READY"), "the word that ended the lookups is not part of the conversation");
+    // The page keeps the lookups and the result; no note and no "READY".
+    const kept = made.events.filter((event) => event.type === "message").map((event) => event.message);
+    assert.deepEqual(kept.map((message) => message.role), ["assistant", "tool", "assistant"]);
+    assert.ok(!kept.some((message) => /Note from Arviro|^READY$/.test(message.content)));
+    // The source check reads the text around the code: a label inside the code names no source.
+    assert.deepEqual(turnOf(made.events).unverified, []);
+    assert.deepEqual(checkCitations(PAGE, createLedger()).length, checkCitations(outsideCode(PAGE), createLedger()).length + 1, "the whole text would have named the label in the code");
+
+    // A question stays a question: one short round more, then the turn as it was, check round included.
+    ollama.chats.length = 0;
+    const asked = await ask(writing.url, "checker-right", "How long should I cool a burn?");
+    assert.equal(turnOf(asked.events).made, false);
+    assert.equal(turnOf(asked.events).checked, true);
+    assert.equal(ollama.chats.length, 4, "sort, search, answer, check");
+    assert.ok(!ollama.chats.slice(1).some((request) => request.messages.some((message) => /make something|do not answer yet/.test(String(message.content)))));
+    assert.deepEqual(notes(asked.events).filter((text) => /chat\.write/.test(text)), []);
+    // When the round that sorts the request fails, the turn goes on as an ordinary one.
+    const unsorted = await ask(writing.url, "unsorted", "How long should I cool a burn?");
+    assert.equal(unsorted.status, 200);
+    assert.equal(turnOf(unsorted.events).made, false);
+    assert.match(answerOf(unsorted.events), /^Based on the library: /);
+
+    // A model that writes the result in a gather round has written it: no write round follows.
+    ollama.chats.length = 0;
+    const eager = await ask(writing.url, "maker-eager");
+    assert.equal(answerOf(eager.events), PAGE);
+    assert.equal(ollama.chats.length, 3);
+    assert.equal(turnOf(eager.events).made, true);
+    assert.equal(turnOf(eager.events).checked, false);
+    assert.ok(!types(eager.events).includes("retry"));
+
+    // A model that goes on searching writes when its lookups are used up (chat.maxRounds).
+    ollama.chats.length = 0;
+    const searcher = await ask(writing.url, "maker-searcher");
+    assert.equal(answerOf(searcher.events), PAGE);
+    assert.equal(ollama.chats.length, 5, "sort, three lookups, write");
+    assert.match(lastNote(ollama.chats[4]), /now make what the user asked for/);
+    assert.equal(ollama.chats[4].tools, undefined);
+
+    // A write round that gives nothing while it thinks is asked once more, without thinking.
+    ollama.chats.length = 0;
+    const silent = await ask(writing.url, "maker-silent");
+    assert.equal(answerOf(silent.events), PAGE);
+    assert.ok(notes(silent.events).some((text) => /write round gave no result/.test(text)));
+    assert.deepEqual(ollama.chats.slice(-2).map((request) => [request.think, lastNote(request).includes("now make what the user asked for")]), [["low", true], [false, true]]);
+
+    // A turn that was to make something and ends with "not found" is checked like any answer; what the check makes stands.
+    ollama.chats.length = 0;
+    const none = await ask(writing.url, "maker-none");
+    assert.equal(answerOf(none.events), PAGE);
+    assert.equal(none.events.find((event) => event.type === "draft").message.content, "I could not find that in the library.");
+    assert.deepEqual([turnOf(none.events).made, turnOf(none.events).checked, turnOf(none.events).checkChanged], [true, true, true]);
+    assert.equal(ollama.chats.length, 6, "sort, lookup, ready, write, and two rounds of the check");
+    assert.ok(ollama.chats[4].tools, "the check may look things up");
+    assert.match(lastNote(ollama.chats[4]), /check your answer before it goes out/);
+    assert.deepEqual(turnOf(none.events).unverified, [], "the source check still reads the text around the code");
+
+    // A result that runs out of room says so, with the setting that decides it.
+    const long = await ask(writing.url, "maker-long");
+    assert.match(answerOf(long.events), /\[The answer was cut off at chat\.writeNumPredict tokens\.\]$/);
+  } finally {
+    await writing.close();
+  }
+  // Thinking in the write round has its own budget; past it the model writes without thinking.
+  const brief = await startServer({}, { chat: { url: ollama.url(), model: "chatty:latest", write: "auto", writeThinkBudget: 10 } });
+  try {
+    ollama.chats.length = 0;
+    const thinker = await ask(brief.url, "maker-thinker");
+    assert.equal(answerOf(thinker.events), PAGE);
+    assert.ok(notes(thinker.events).some((text) => /stopped after 10 tokens \(chat\.writeThinkBudget\)/.test(text)));
+    assert.equal(turnOf(thinker.events).thinkCut, true);
+    assert.deepEqual(ollama.chats.slice(-2).map((request) => request.think), [undefined, false]);
+    assert.equal(ollama.chats.at(-1).options.num_predict, 8192, "unset, the write round has the room of chat.numPredict");
+  } finally {
+    await brief.close();
+  }
+  // Off by default: no round that sorts the request, and a request to make something is a turn like any other.
+  const off = await startServer({}, { chat: { url: ollama.url(), model: "chatty:latest" } });
+  try {
+    ollama.chats.length = 0;
+    const plain = await ask(off.url, "chatty:latest");
+    assert.equal(turnOf(plain.events).made, false);
+    assert.equal(ollama.chats.length, 2);
+    // The source check leaves code out for any answer: a page written without the writing step gets no warning for a label in its code.
+    const page = await ask(off.url, "maker-eager");
+    assert.equal(answerOf(page.events), PAGE);
+    assert.equal(turnOf(page.events).made, false);
+    assert.deepEqual(turnOf(page.events).unverified, []);
+  } finally {
+    await off.close();
+  }
+  assert.throws(() => normalizeConfig({ chat: { write: "always" } }), /chat\.write must be "off" or "auto"/);
+  assert.throws(() => normalizeConfig({ chat: { writeNumPredict: 10 } }), /chat\.writeNumPredict/);
+  assert.throws(() => normalizeConfig({ chat: { writeThinkBudget: -1 } }), /chat\.writeThinkBudget/);
+  const defaults = normalizeConfig({ chat: { thinkBudget: 500, numPredict: 2048 } }).chat;
+  assert.deepEqual([defaults.write, defaults.writeThink, defaults.writeThinkBudget, defaults.writeNumPredict], ["off", null, 500, 2048]);
+  writeConfig();
+});
+
 /** The first line of the one saved file in a folder of eval answers. */
 function checkedLines0(folder) {
   return JSON.parse(fs.readFileSync(path.join(folder, fs.readdirSync(folder)[0]), "utf8").split("\n")[0]);
@@ -903,7 +1091,22 @@ test("arviro eval asks each model the questions through the chat and measures th
   const checkedLines = fs.readFileSync(path.join(fixture.root, "eval-check", fs.readdirSync(path.join(fixture.root, "eval-check"))[0]), "utf8").trim().split("\n").map((line) => JSON.parse(line));
   assert.equal(checkedLines[1].firstAnswer, "I could not find that in the library.");
   assert.equal(checkedLines[1].answer, "Cool a burn for ten minutes. Source: manuals/first-aid.md");
+  // A request to make something (expect "make"), with the writing step on: the line says whether the result is whole.
+  writeConfig({ chat: { url: ollama.url(), maxRounds: 2, write: "auto", writeThink: false } });
+  const makeQuestions = path.join(fixture.root, "eval-make.json");
+  fs.writeFileSync(makeQuestions, JSON.stringify([{ question: "Make a page that shows how to cool a burn.", source: "library", expect: "make", facts: [["ten minutes"]] }]));
+  const madeRun = await new Promise((resolve) => {
+    execFile(process.execPath, [cli, "eval", makeQuestions, "--config", configPath, "--model", "maker,maker-long", "--save", path.join(fixture.root, "eval-make")], { timeout: 60_000 }, (error, out, err) => resolve({ code: error?.code ?? 0, stdout: out, stderr: err }));
+  });
+  assert.equal(madeRun.code, 0, madeRun.stderr);
+  assert.match(madeRun.stdout, /\nmaker\n +1\. .*searched library +facts 1\/1 +write step +Make a page/);
+  assert.match(madeRun.stdout, /\nmaker-long\n +1\. .*write step +NOT WHOLE: code block not closed +Make a page/);
+  assert.match(madeRun.stdout, /seconds +write step +made whole\n/);
+  assert.match(madeRun.stdout, /\nmaker +1 +1 +100% .* 1 +100%\n/);
+  assert.match(madeRun.stdout, /\nmaker-long +1 +1 +100% .* 1 +0%\n/);
+  assert.match(madeRun.stdout, /\nsettings: check not-found; thinking as the model likes, at most 4000 tokens; write auto, thinking in the write round off, at most 4000 tokens\n/);
   // Without a model there is nothing to ask.
+  writeConfig({ chat: { url: ollama.url(), maxRounds: 2 } });
   const none = await new Promise((resolve) => {
     execFile(process.execPath, [cli, "eval", questions, "--config", configPath], { timeout: 60_000 }, (error, out, err) => resolve({ code: error?.code ?? 0, stderr: err }));
   });

@@ -5,7 +5,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { saysNotFound } from "./answers.js";
-import { createChat, unloadModel } from "./chat.js";
+import { createChat, outsideCode, unloadModel } from "./chat.js";
 import { ConfigError } from "./config.js";
 import { normalizeComparable } from "./text.js";
 
@@ -14,7 +14,8 @@ export { saysNotFound };
 const MAX_QUESTIONS = 500;
 /**
  * The questions of an eval file: { questions: [...] } or a plain list. Each question is
- * { question, source?: id or [ids], facts?: [[alternatives], ...], expect?: "answer" | "not-found" }.
+ * { question, source?: id or [ids], facts?: [[alternatives], ...], expect?: "answer" | "not-found" | "make" }.
+ * "make" is a request to make something in code (a page, a script, a drawing); see `madeProblem`.
  * A source matches when a searched source id equals it or starts with it ("wikipedia" matches "wikipedia_nl_all").
  */
 export function loadEvalQuestions(file) {
@@ -31,7 +32,7 @@ export function loadEvalQuestions(file) {
     const facts = (item.facts ?? []).map((fact) => (Array.isArray(fact) ? fact : [fact]).map(String).filter((alternative) => alternative.trim()));
     if (facts.some((fact) => !fact.length)) throw new ConfigError(`${label}: every fact needs at least one wording.`);
     const expect = item.expect ?? "answer";
-    if (!["answer", "not-found"].includes(expect)) throw new ConfigError(`${label}: "expect" is "answer" or "not-found".`);
+    if (!["answer", "not-found", "make"].includes(expect)) throw new ConfigError(`${label}: "expect" is "answer", "not-found" or "make".`);
     const sources = item.source == null ? [] : (Array.isArray(item.source) ? item.source : [item.source]).map(String);
     return { question: item.question.trim(), sources, facts, expect, ...(item.note ? { note: String(item.note) } : {}) };
   });
@@ -68,6 +69,24 @@ export function askedInstead(answer, item, factsFound) {
   return String(answer).trim().length <= SHORT_ANSWER;
 }
 
+/**
+ * What is wrong with the answer to a request to make something in code, or null: the answer holds one code block,
+ * closed, and a web page or a drawing in it runs to its closing tag. Whether the facts are in it is counted as for
+ * any answer. Splits only, so linear in the length of the answer.
+ */
+export function madeProblem(answer) {
+  const parts = String(answer || "").split("```");
+  if (parts.length === 1) return "no code block";
+  if (parts.length % 2 === 0) return "code block not closed";
+  if (parts.length > 3) return `${(parts.length - 1) / 2} code blocks`;
+  const code = parts[1].trim();
+  const start = code.slice(0, 300).toLowerCase();
+  const end = code.slice(-40).toLowerCase();
+  if ((start.includes("<!doctype html") || start.includes("<html")) && !end.endsWith("</html>")) return "page not complete";
+  if (start.includes("<svg") && !start.includes("<html") && !start.includes("<!doctype html") && !end.endsWith("</svg>")) return "drawing not complete";
+  return null;
+}
+
 // From this many searches for one question on, the line says so: one or two searches usually find it.
 export const MANY_SEARCHES = 4;
 
@@ -95,6 +114,8 @@ async function askOne(chat, model, item, sessionKey) {
         // What the model read and what its searches showed: the saved answers then say why a source was pointed out.
         const brief = (items) => items.map((item) => ({ source: item.source, ...(item.path ? { path: item.path } : {}), ...(item.title ? { title: item.title } : {}) }));
         Object.assign(row, { unverified: event.unverified, rescued: event.rescued, thinkCut: event.thinkCut, reasked: event.reasked || 0, checked: Boolean(event.checked), checkChanged: Boolean(event.checkChanged), rounds: event.rounds,
+          // The turn went through the writing step (chat.write).
+          ...(event.made ? { made: true } : {}),
           // A check answer that was set aside (empty, cut off, or far shorter than the first answer), to judge that rule by.
           ...(event.checkSetAside ? { checkSetAside: true, checkAnswer: String(event.checkAnswer || "") } : {}), documentsRead: brief(event.read), documentsSeen: brief(event.seen) });
       }
@@ -110,9 +131,12 @@ async function askOne(chat, model, item, sessionKey) {
     missing: item.facts.filter((fact) => !found.includes(fact)).map((fact) => fact[0]),
     rightSource: item.sources.length ? row.searched.some((id) => item.sources.some((wanted) => id === wanted || id.startsWith(wanted))) : null,
     // A model that answers with a question of its own has not answered yet: that is neither right nor wrong.
-    askedBack: askedInstead(row.answer, item, found.length),
+    // What is made may end with an offer; the words of the answer are the text around the code.
+    askedBack: askedInstead(item.expect === "make" ? outsideCode(row.answer) : row.answer, item, found.length),
     notFoundOk: item.expect === "not-found" ? (saysNotFound(row.answer) ? true : askedInstead(row.answer, item, 0) ? null : false) : null,
     empty: !row.answer.trim() || row.answer.startsWith("[The model"),
+    // A request to make something: what is wrong with the result, or null when it is whole.
+    ...(item.expect === "make" ? { madeProblem: madeProblem(row.answer) } : {}),
   });
   if (row.checked) row.factsBeforeCheck = factsIn(row.firstAnswer || "", item.facts).length;
   return row;
@@ -152,6 +176,9 @@ export function summarize(model, rows) {
     checkChanged: count((row) => row.checkChanged),
     checkSetAside: count((row) => row.checkSetAside),
     factsBeforeCheck: share(rows.reduce((sum, row) => sum + (row.checked ? row.factsBeforeCheck : row.factsFound), 0), factsTotal),
+    // The writing step (chat.write): how often it ran, and how many of the requests to make something gave a whole result.
+    made: count((row) => row.made),
+    madeOk: share(count((row) => row.madeProblem === null), count((row) => row.madeProblem !== undefined)),
     secondsAverage: rows.length ? Math.round((rows.reduce((sum, row) => sum + row.seconds, 0) / rows.length) * 10) / 10 : 0,
   };
 }
@@ -160,8 +187,9 @@ export const MAX_RUNS = 20;
 
 /** The chat settings that decide what a run measures, to tell saved runs apart. */
 export function evalSettings(config) {
-  const { check, think, thinkBudget, checkThink, checkThinkBudget, numPredict, maxRounds } = config.chat;
-  return { check, think, thinkBudget, checkThink: checkThink ?? think, checkThinkBudget, numPredict, maxRounds };
+  const { check, think, thinkBudget, checkThink, checkThinkBudget, numPredict, maxRounds, write, writeThink, writeThinkBudget, writeNumPredict } = config.chat;
+  return { check, think, thinkBudget, checkThink: checkThink ?? think, checkThinkBudget, numPredict, maxRounds,
+    ...(write === "off" ? {} : { write, writeThink: writeThink ?? think, writeThinkBudget, writeNumPredict }) };
 }
 
 /** "check always; thinking xhigh, at most 12000 tokens; in the check round high, at most 4000 tokens" */
@@ -170,6 +198,7 @@ export function formatSettings(settings) {
   const budget = (tokens) => (tokens > 0 ? `at most ${tokens} tokens` : "no limit");
   const parts = [`check ${settings.check}`, `thinking ${level(settings.think)}, ${budget(settings.thinkBudget)}`];
   if (settings.check !== "off" && (settings.checkThink !== settings.think || settings.checkThinkBudget !== settings.thinkBudget)) parts.push(`in the check round ${level(settings.checkThink)}, ${budget(settings.checkThinkBudget)}`);
+  if (settings.write && settings.write !== "off") parts.push(`write ${settings.write}, thinking in the write round ${level(settings.writeThink)}, ${budget(settings.writeThinkBudget)}`);
   return parts.join("; ");
 }
 
@@ -267,6 +296,8 @@ export function formatRow(row, index) {
     if (row.rescued) parts.push("second try");
     if (row.thinkCut) parts.push("thinking cut");
     if (row.reasked) parts.push("asked again");
+    if (row.made) parts.push("write step");
+    if (row.madeProblem) parts.push(`NOT WHOLE: ${row.madeProblem}`);
     if (row.checked) parts.push(`${row.checkChanged ? "check changed the answer" : row.checkSetAside ? "check answer set aside" : "check kept the answer"}${row.factsTotal && row.factsBeforeCheck !== row.factsFound ? ` (facts before: ${row.factsBeforeCheck}/${row.factsTotal})` : ""}`);
   }
   return `${parts.join("  ")}  ${row.question.slice(0, 70)}`;
@@ -282,6 +313,9 @@ const COLUMNS = [
 // Shown when a check round ran (chat.check): the facts before it stand next to the facts after it.
 const CHECK_COLUMNS = [["checked", "checked"], ["check changed", "checkChanged"], ["check set aside", "checkSetAside"], ["facts before check", "factsBeforeCheck", true]];
 
+// Shown when the writing step ran (chat.write) or the questions hold requests to make something.
+const MAKE_COLUMNS = [["write step", "made"], ["made whole", "madeOk", true]];
+
 /**
  * The summary table, one line per model. A model that ran more than once gets the mean of its runs, with the
  * lowest and highest run behind it where they differ: "96.5% (93-100)".
@@ -289,7 +323,7 @@ const CHECK_COLUMNS = [["checked", "checked"], ["check changed", "checkChanged"]
 export function formatSummary(results) {
   const models = perModel(results);
   const several = models.some(([, runs]) => runs.length > 1);
-  const columns = results.some((result) => result.summary.checked) ? [...COLUMNS, ...CHECK_COLUMNS] : COLUMNS;
+  const columns = [...COLUMNS, ...(results.some((result) => result.summary.checked) ? CHECK_COLUMNS : []), ...(results.some((result) => result.summary.made || result.summary.madeOk !== null) ? MAKE_COLUMNS : [])];
   const header = ["model", ...(several ? ["runs"] : []), ...columns.map(([title]) => title)];
   const rows = models.map(([model, runs]) => {
     const numbers = spread(runs.map((run) => run.summary));

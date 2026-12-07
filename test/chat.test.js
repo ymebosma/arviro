@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { checkCitations, createLedger, isEmptyAnswer, isUnreadableToolCall } from "../src/chat.js";
+import { checkCitations, createLedger, isEmptyAnswer, isUnreadableToolCall, NOTES, outsideCode, saysMake } from "../src/chat.js";
 
 function ledger() {
   const result = createLedger();
@@ -307,4 +307,20 @@ test("an error about a tool call Ollama could not read is told apart from other 
   assert.equal(isUnreadableToolCall("Ollama answered 404: model \"nothing\" not found"), false);
   assert.equal(isUnreadableToolCall("Ollama answered 500: model requires more system memory"), false);
   assert.equal(isUnreadableToolCall(undefined), false);
+});
+
+test("the writing step: the model's one word, and an answer without its code", () => {
+  for (const make of ["MAKE", "make", " Make.", "MAKE\n", "**MAKE**".replaceAll("*", "")]) assert.equal(saysMake(make), true, make);
+  for (const ask of ["ASK", "", "maker", "I would make it.", "ASK. MAKE", undefined]) assert.equal(saysMake(ask), false, String(ask));
+  assert.equal(outsideCode("Here it is:\n```html\n<p>Sources: Imaginary Guide</p>\n```\nSource: manuals/first-aid.md"), "Here it is:\n\n\nSource: manuals/first-aid.md");
+  assert.equal(outsideCode("No code here."), "No code here.");
+  assert.equal(outsideCode("Before\n```js\nconst a = 1;"), "Before\n", "code that was cut off is still code");
+  assert.equal(outsideCode(undefined), "");
+  const started = Date.now();
+  outsideCode("```".repeat(300_000));
+  outsideCode(`\`\`\`${"x".repeat(1_000_000)}`);
+  saysMake("m".repeat(1_000_000));
+  assert.ok(Date.now() - started < 1000);
+  // The notes of the writing step are notes like the others: the model can tell them from the user.
+  for (const name of ["sort", "gather", "write"]) assert.match(NOTES[name], /^\(Note from Arviro, not the user: .*\)$/);
 });

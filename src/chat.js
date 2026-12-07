@@ -4,7 +4,8 @@
 // around the model is for small local models: a budget for thinking, a last round without tools, a
 // second try when a turn ends without an answer, one more try for a round that returns nothing or a
 // tool call Ollama could not read, a check round in which the model compares its answer with the
-// question and what it found (chat.check), and a check of the sources an answer names (citations.js).
+// question and what it found (chat.check), a writing step for a request to make something (chat.write),
+// and a check of the sources an answer names (citations.js).
 import fs from "node:fs";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
@@ -26,6 +27,10 @@ const RESCUE_EXCERPT_CHARS = 2500;
 const CHECK_ROUNDS = 3;
 // A check that answers with a fraction of a full first answer ("Nothing needs to change.") did not write the answer again.
 const CHECK_FULL_ANSWER = 200;
+// The round that sorts the request (chat.write) answers with one word.
+const SORT_TOKENS = 16;
+// A gather round that ends with this much text has not said "ready": the model wrote the result there.
+const WROTE_ALREADY = 400;
 
 // Notes from Arviro to the model. They go with one request only and never into the conversation the page keeps.
 export const NOTES = Object.freeze({
@@ -36,6 +41,11 @@ export const NOTES = Object.freeze({
   // The wording that was measured on the owner's library (issue 13); change it only with a new measurement.
   // The last sentence was measured too: without it a third of the answers opened with a remark about the check.
   check: "(Note from Arviro, not the user: check your answer before it goes out. Compare it with the question and with the passages you found. Does it answer every part of the question, with the exact numbers, names or steps from the source? If a part is missing, vague or not in a passage you saw, look it up once more with search_library or read_document. Then write the complete final answer again, in the language of the question, with its source. If nothing needs to change, repeat your answer unchanged. Write only the answer; do not mention this check.)",
+  // The writing step (chat.write). The wording of `sort` was measured on the owner's library (issue 21): one word,
+  // right for 77 of 78 messages; change it only with a new measurement.
+  sort: "(Note from Arviro, not the user: do not answer yet and do not call a tool. Say only what kind of request the user's last message is. Reply with one word: MAKE if it asks you to make something new, such as a web page, an animation, a program or script, a drawing, a table or a letter; ASK for anything else, such as a question, a how-to or a greeting.)",
+  gather: "(Note from Arviro, not the user: the user asks you to make something. Do not write it yet, not in your thinking either. First look it up in the library as you would for a question: search, try other words or another source when a search gives nothing, and read the document that fits best. When you have what you need, or the library does not have it, reply with the single word READY.)",
+  write: "(Note from Arviro, not the user: now make what the user asked for. Write it once, straight into your answer; do not draft it in your thinking first. Code (a page, a script, a drawing) goes in one code block, complete, so that it works as it is. Take the facts in it from the passages you found and add none of your own. Under it, name your sources and say in a sentence or two which details the passages do not give. If the passages do not hold what is needed, say so instead. Write in the language of the user, and do not mention this note.)",
 });
 // A tool call written out as text instead of made: some models do this when they get no tools.
 const TOOL_MARKUP = ["<tool_call", "<function", "{\"name\": \"search_library", "{\"name\": \"read_document"];
@@ -129,6 +139,19 @@ export function isEmptyAnswer(content) {
   return !text || TOOL_MARKUP.some((marker) => text.startsWith(marker));
 }
 
+/** Whether the model's one word in the round that sorts the request (chat.write) is "make". */
+export function saysMake(content) {
+  const text = String(content || "").trimStart().slice(0, 40).toLowerCase();
+  let end = 0;
+  while (end < text.length && text[end] >= "a" && text[end] <= "z") end += 1;
+  return text.slice(0, end) === "make";
+}
+
+/** An answer without its code blocks (the text between ``` fences); an answer without code blocks comes back as it is. */
+export function outsideCode(answer) {
+  return String(answer || "").split("```").filter((part, index) => index % 2 === 0).join("\n");
+}
+
 /**
  * @param {object} options
  * @param {() => object} options.getArviro
@@ -167,8 +190,8 @@ export function createChat({ getArviro, guard, version, log = () => {}, fetchImp
    * { type: "toolResult", name, text }, { type: "message", message } (an assistant or tool message to keep in the history),
    * { type: "note", text } (what Arviro did, for the reader), { type: "retry" } (what streamed so far is not the answer),
    * { type: "draft", message } (the answer so far goes through the check round; the final message replaces it),
-   * and last { type: "turn", read, seen, unverified, looked, rescued, thinkCut, reasked, checked, checkChanged, checkSetAside, rounds }
-   * (and checkAnswer, what the check wrote, when it was set aside).
+   * and last { type: "turn", read, seen, unverified, looked, rescued, thinkCut, reasked, checked, checkChanged, checkSetAside, made, rounds }
+   * (and checkAnswer, what the check wrote, when it was set aside; made: the turn went through the writing step).
    * @param {"all"|"public"} [options.scope]  "public" leaves the private sources out of the tools and the source check
    * @param {boolean} [options.answersOnly]  the conversation holds the answers of earlier turns without their lookups
    *   (a chat app keeps only the text): a source an earlier answer named already was checked in its own turn
@@ -184,13 +207,13 @@ export function createChat({ getArviro, guard, version, log = () => {}, fetchImp
     const history = [{ role: "system", content: systemPrompt(config) }, ...cleanHistory(messages)];
     const ledger = ledgerFromHistory(history);
     const namedBefore = answersOnly ? earlierAnswers(history) : "";
-    const facts = { looked: false, rescued: false, thinkCut: false, reasked: 0, checked: false, checkChanged: false, checkSetAside: false, rounds: 0 };
+    const facts = { looked: false, rescued: false, thinkCut: false, reasked: 0, checked: false, checkChanged: false, checkSetAside: false, made: false, rounds: 0 };
     // What the check round wrote when it was set aside, for `arviro eval`.
     let setAside = null;
     const tools = await connectTools(arviro, sessionKey, scope);
 
     /** One request to Ollama, streamed. Returns { content, toolCalls, doneReason, cut } once the model is done. */
-    async function* ask({ outgoing, offerTools, think, budget }) {
+    async function* ask({ outgoing, offerTools, think, budget, numPredict = config.chat.numPredict }) {
       // A model that thinks for too long blocks every other Ollama request, including the embeddings of a search.
       const timeout = AbortSignal.timeout(config.chat.timeoutSeconds * 1000);
       const stop = new AbortController();
@@ -206,7 +229,7 @@ export function createChat({ getArviro, guard, version, log = () => {}, fetchImp
             ...(offerTools ? { tools: tools.definitions } : {}),
             stream: true,
             ...(think === null ? {} : { think }),
-            options: { num_ctx: config.chat.numCtx, num_predict: config.chat.numPredict },
+            options: { num_ctx: config.chat.numCtx, num_predict: numPredict },
           }),
           signal: combined,
         });
@@ -266,31 +289,67 @@ export function createChat({ getArviro, guard, version, log = () => {}, fetchImp
       return yield* ask({ outgoing, offerTools: false, think: false, budget: 0 });
     }
 
+    /**
+     * The first question of the writing step (chat.write): does the user's last message ask to make something?
+     * One word from the model, without thinking; nothing of this round is shown. The request is the one of the
+     * round that follows with a note behind it, tools included, so that Ollama evaluates the conversation once.
+     */
+    async function asksToMake() {
+      try {
+        const round = ask({ outgoing: [...history, { role: "user", content: NOTES.sort }], offerTools: true, think: false, budget: 0, numPredict: SORT_TOKENS });
+        let step = await round.next();
+        while (!step.done) step = await round.next();
+        return saysMake(step.value.content);
+      } catch (error) {
+        // What would stop the turn itself stops it here; anything else leaves the request an ordinary one.
+        if (signal?.aborted || error instanceof UserInputError) throw error;
+        log(`chat: the round that sorts the request failed: ${error.message}`);
+        return false;
+      }
+    }
+
     try {
       let note = null;
       let limit = config.chat.maxRounds;
+      // The writing step: null for an ordinary turn, "gather" while the model looks things up, then "write".
+      let making = null;
+      if (config.chat.write === "auto" && (await asksToMake())) {
+        making = "gather";
+        facts.made = true;
+        yield { type: "note", text: "The user asks to make something: the model looks up what it needs first and then writes it in a round of its own (chat.write)." };
+      }
       // The check round: the first answer, where it stands in the conversation, and whether the check looked anything up.
       let check = null;
       for (let round = 0; ; round += 1) {
         facts.rounds = round + 1;
         const last = round >= limit;
+        // A request to make something: when the lookups are used up, the write round follows.
+        if (making === "gather" && last) making = "write";
+        const writing = making === "write";
         const answerNow = note === NOTES.thinkAnswer;
         // The last round has no tools: a model that would go on looking things up has to answer.
-        if (last && !note) note = NOTES.lastRound;
-        const offerTools = !last && !answerNow;
+        if (last && !note && !writing) note = NOTES.lastRound;
+        const offerTools = !last && !answerNow && !writing;
         // During the check the model sees its first answer and the request to check it; neither is kept in the conversation.
         const base = check ? [...history.slice(0, check.at), { role: "assistant", content: check.first }, { role: "user", content: NOTES.check }, ...history.slice(check.at)] : history;
-        const outgoing = note ? [...base, { role: "user", content: note }] : base;
+        // The write round and the gather rounds say what they are for. In the write round a note only means "without
+        // thinking this time"; a gather round with a note of its own (thinking was cut) goes without the gather note.
+        const outgoing = writing ? [...base, { role: "user", content: NOTES.write }]
+          : note ? [...base, { role: "user", content: note }]
+          : making === "gather" ? [...base, { role: "user", content: NOTES.gather }] : base;
         const nudged = Boolean(note);
         note = null;
-        // The check round has its own settings for thinking: it thinks to the budget more often than a first answer.
+        // The check round and the write round have their own settings for thinking: the check thinks to the budget more
+        // often than a first answer, and a model that thinks a page out first has to write it twice.
         const thinking = check
           ? { think: config.chat.checkThink ?? config.chat.think, budget: config.chat.checkThinkBudget, setting: "chat.checkThinkBudget" }
+          : writing ? { think: config.chat.writeThink ?? config.chat.think, budget: config.chat.writeThinkBudget, setting: "chat.writeThinkBudget" }
           : { think: config.chat.think, budget: config.chat.thinkBudget, setting: "chat.thinkBudget" };
+        const room = writing ? { numPredict: config.chat.writeNumPredict, setting: "chat.writeNumPredict" } : { numPredict: config.chat.numPredict, setting: "chat.numPredict" };
         let result;
         for (let attempt = 1; ; attempt += 1) {
           try {
-            result = yield* ask({ outgoing, offerTools, think: nudged ? false : thinking.think, budget: nudged ? 0 : thinking.budget });
+            result = yield* ask({ outgoing, offerTools, think: nudged ? false : thinking.think, budget: nudged ? 0 : thinking.budget, numPredict: room.numPredict });
           } catch (error) {
             // The check is an extra: when it fails, the first answer stands.
             if (check && !signal?.aborted && (attempt > 1 || !isUnreadableToolCall(error.message))) {
@@ -317,6 +376,12 @@ export function createChat({ getArviro, guard, version, log = () => {}, fetchImp
         }
         if (result.cut) {
           facts.thinkCut = true;
+          // Thinking that long after its lookups, a model that has to make something is drafting it: the write round follows.
+          if (making === "gather" && facts.looked) {
+            making = "write";
+            yield { type: "note", text: `Thinking was stopped after ${thinking.budget} tokens (${thinking.setting}); the model was asked to write now.` };
+            continue;
+          }
           yield { type: "note", text: `Thinking was stopped after ${thinking.budget} tokens (${thinking.setting}); the model was asked to go on without it.` };
           note = (check ? check.looked : facts.looked) ? NOTES.thinkAnswer : NOTES.thinkSearch;
           continue;
@@ -324,6 +389,21 @@ export function createChat({ getArviro, guard, version, log = () => {}, fetchImp
         // A lookup asked for in a round without tools is not run.
         const toolCalls = offerTools ? result.toolCalls : [];
         let { content, doneReason } = result;
+
+        // The gather rounds end with a word ("READY") that is not the answer. A model that wrote the result there
+        // all the same has written it: that is the answer, and no write round follows.
+        if (!toolCalls.length && making === "gather" && content.trim().length < WROTE_ALREADY) {
+          making = "write";
+          if (content) yield { type: "retry" };
+          continue;
+        }
+        // A write round that thought and gave nothing (or thought until its room was used up) writes once more, without thinking.
+        if (writing && !nudged && thinking.think !== false && isEmptyAnswer(content)) {
+          yield { type: "retry" };
+          yield { type: "note", text: "The write round gave no result; the model was asked to write it once more, without thinking." };
+          note = NOTES.thinkAnswer;
+          continue;
+        }
 
         if (!toolCalls.length && check) {
           // The answer of the check round is the answer, unless it is none: empty, cut off, or a remark instead of the answer written again.
@@ -341,7 +421,7 @@ export function createChat({ getArviro, guard, version, log = () => {}, fetchImp
             yield { type: "token", text: content };
           }
         } else if (!toolCalls.length) {
-          if (isEmptyAnswer(content) && facts.looked) {
+          if (isEmptyAnswer(content) && facts.looked && !writing) {
             const second = yield* rescue();
             if (second) {
               facts.rescued = true;
@@ -352,7 +432,7 @@ export function createChat({ getArviro, guard, version, log = () => {}, fetchImp
           // The model ran out of room (chat.numPredict): say so, instead of ending the turn with silence.
           if (doneReason === "length") {
             const ending = content.trim()
-              ? "\n\n[The answer was cut off at chat.numPredict tokens.]"
+              ? `\n\n[The answer was cut off at ${room.setting} tokens.]`
               : "[The model used up its room on thinking and gave no answer. Try again, or set chat.think to false.]";
             content += ending;
             complete = false;
@@ -367,7 +447,10 @@ export function createChat({ getArviro, guard, version, log = () => {}, fetchImp
           // The check round (chat.check): the model compares its answer with the question and what it found, and may
           // look things up once more. Always after an answer that says something was not found; in the mode "always"
           // after every answer the model looked something up for (a greeting has nothing to check against).
-          if (complete && config.chat.check !== "off" && (saysNotFound(content) || (config.chat.check === "always" && facts.looked))) {
+          // Code that was made is not checked this way: the check would have the model write all of it again. A turn
+          // that was to make something and ends without code (the library does not have it) is checked like any answer.
+          if (complete && !(facts.made && content.includes("```")) && config.chat.check !== "off" && (saysNotFound(content) || (config.chat.check === "always" && facts.looked))) {
+            making = null;
             check = { at: history.length, first: content, looked: false };
             facts.checked = true;
             limit = round + CHECK_ROUNDS + 1;
@@ -377,7 +460,9 @@ export function createChat({ getArviro, guard, version, log = () => {}, fetchImp
           }
         }
         if (!toolCalls.length) {
-          const unverified = checkCitations(content, ledger, { sources: arviro.sources(scope) }).filter((item) => !namedBefore.includes(item.toLowerCase()));
+          // The text around a code block names the sources; file names and labels inside the code are the code's own
+          // (measured: a "Bron:" line in the markup of a page was pointed out in three of twelve pages).
+          const unverified = checkCitations(outsideCode(content), ledger, { sources: arviro.sources(scope) }).filter((item) => !namedBefore.includes(item.toLowerCase()));
           if (unverified.length) {
             const warning = `\n\n[Arviro did not find ${unverified.map((item) => `"${item}"`).join(", ")} among the documents searched or read in this conversation; check it before relying on it.]`;
             content += warning;

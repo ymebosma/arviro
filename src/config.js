@@ -430,6 +430,14 @@ export function normalizeConfig(raw, { configPath = null } = {}) {
     // Measured: without thinking the check gains less and the model does its checking in the answer.
     checkThink: thinkSetting(chatInput.checkThink, "chat.checkThink"),
     checkThinkBudget: chatInput.checkThinkBudget == null ? null : Number(chatInput.checkThinkBudget),
+    // The writing step for a request to make something (a page, a script, a drawing): "off", or "auto" (a short
+    // first round asks the model whether the user wants something made; if so it gathers first and writes in a round of its own).
+    write: String(chatInput.write ?? "off"),
+    // Thinking in the write round (unset: as chat.think), its budget (unset: chat.thinkBudget) and the tokens it may
+    // generate (unset: chat.numPredict).
+    writeThink: thinkSetting(chatInput.writeThink, "chat.writeThink"),
+    writeThinkBudget: chatInput.writeThinkBudget == null ? null : Number(chatInput.writeThinkBudget),
+    writeNumPredict: chatInput.writeNumPredict == null ? null : Number(chatInput.writeNumPredict),
   };
   if (!Number.isInteger(chat.numCtx) || chat.numCtx < 1024) throw new ConfigError("chat.numCtx must be a whole number of at least 1024.");
   if (!Number.isInteger(chat.numPredict) || chat.numPredict < 256) throw new ConfigError("chat.numPredict must be a whole number of at least 256.");
@@ -439,6 +447,11 @@ export function normalizeConfig(raw, { configPath = null } = {}) {
   if (!Number.isInteger(chat.thinkBudget) || chat.thinkBudget < 0) throw new ConfigError("chat.thinkBudget must be a whole number of tokens, or 0 for no limit.");
   if (chat.checkThinkBudget === null) chat.checkThinkBudget = chat.thinkBudget;
   if (!Number.isInteger(chat.checkThinkBudget) || chat.checkThinkBudget < 0) throw new ConfigError("chat.checkThinkBudget must be a whole number of tokens, or 0 for no limit.");
+  if (!["off", "auto"].includes(chat.write)) throw new ConfigError('chat.write must be "off" or "auto".');
+  if (chat.writeThinkBudget === null) chat.writeThinkBudget = chat.thinkBudget;
+  if (!Number.isInteger(chat.writeThinkBudget) || chat.writeThinkBudget < 0) throw new ConfigError("chat.writeThinkBudget must be a whole number of tokens, or 0 for no limit.");
+  if (chat.writeNumPredict === null) chat.writeNumPredict = chat.numPredict;
+  if (!Number.isInteger(chat.writeNumPredict) || chat.writeNumPredict < 256) throw new ConfigError("chat.writeNumPredict must be a whole number of at least 256.");
 
   const guardInput = asObject(input.guard, "guard");
   return {
