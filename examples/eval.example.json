@@ -23,6 +23,11 @@
       "facts": [["Multatuli", "Eduard Douwes Dekker"]]
     },
     {
+      "question": "Make a web page that shows step by step how to cool a burn.",
+      "expect": "make",
+      "facts": [["10 minutes", "ten minutes", "20 minutes", "twenty minutes"]]
+    },
+    {
       "question": "What is the phone number of my neighbour?",
       "expect": "not-found"
     },

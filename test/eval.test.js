@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import test, { after } from "node:test";
 import { fileURLToPath } from "node:url";
-import { askedInstead, asksBack, factsIn, formatRow, formatSettings, formatSummary, loadEvalQuestions, saveEval, saysNotFound, spread, summarize } from "../src/eval.js";
+import { askedInstead, asksBack, factsIn, formatRow, formatSettings, formatSummary, loadEvalQuestions, madeProblem, saveEval, saysNotFound, spread, summarize } from "../src/eval.js";
 
 const folder = fs.mkdtempSync(path.join(os.tmpdir(), "arviro-eval-test-"));
 after(() => fs.rmSync(folder, { recursive: true, force: true }));
@@ -79,7 +79,7 @@ test("the summary counts per model, and the lines say what went wrong", () => {
   ];
   rows[1].askedBack = true;
   const summary = summarize("m", rows);
-  assert.deepEqual(summary, { model: "m", questions: 3, errors: 0, answered: 2, facts: 67, searched: 100, rightSource: 100, read: 50, notFound: 100, madeUpSources: 1, repeatedSearches: 1, searchesAverage: 2, askedBack: 1, rescued: 1, thinkCut: 1, reasked: 1, checked: 0, checkChanged: 0, checkSetAside: 0, factsBeforeCheck: 67, secondsAverage: 3 });
+  assert.deepEqual(summary, { model: "m", questions: 3, errors: 0, answered: 2, facts: 67, searched: 100, rightSource: 100, read: 50, notFound: 100, madeUpSources: 1, repeatedSearches: 1, searchesAverage: 2, askedBack: 1, rescued: 1, thinkCut: 1, reasked: 1, checked: 0, checkChanged: 0, checkSetAside: 0, factsBeforeCheck: 67, made: 0, madeOk: null, secondsAverage: 3 });
   const table = formatSummary([{ model: "m", run: 1, rows, summary }]);
   assert.match(table, /^model +questions +answered +facts/);
   assert.match(table, /thinking cut +asked again +seconds$/m);
@@ -150,4 +150,38 @@ test("the settings of a run are said in words", () => {
   assert.equal(formatSettings({ ...base, checkThink: false, checkThinkBudget: 0 }), "check always; thinking xhigh, at most 12000 tokens; in the check round off, no limit");
   assert.equal(formatSettings({ ...base, check: "off", think: true, checkThink: false }), "check off; thinking on, at most 12000 tokens");
   assert.equal(formatSettings({ ...base, think: null, checkThink: null, thinkBudget: 0, checkThinkBudget: 0 }), "check always; thinking as the model likes, no limit");
+});
+
+test("a request to make something is scored: one whole code block, and whether the write step ran", () => {
+  const page = "```html\n<!DOCTYPE html>\n<html><body>Ten minutes.</body></html>\n```";
+  assert.equal(madeProblem(`Here it is.\n\n${page}\n\nSource: manuals/first-aid.md`), null);
+  assert.equal(madeProblem("```python\nprint(7.5 * 4 * 7)\n```"), null, "a script has no closing tag to look for");
+  assert.equal(madeProblem("```svg\n<svg viewBox=\"0 0 10 10\"><circle r=\"4\"/></svg>\n```"), null);
+  assert.equal(madeProblem("I would make it like this: first the title, then the steps."), "no code block");
+  assert.equal(madeProblem("```html\n<!DOCTYPE html>\n<html><body>Ten min"), "code block not closed");
+  assert.equal(madeProblem(`${page}\n\nAnd the styles:\n\n\`\`\`css\nbody { margin: 0 }\n\`\`\``), "2 code blocks");
+  assert.equal(madeProblem("```html\n<!DOCTYPE html>\n<html><body>Ten minutes.</body>\n```"), "page not complete");
+  assert.equal(madeProblem("```svg\n<svg viewBox=\"0 0 10 10\"><circle r=\"4\"/>\n```"), "drawing not complete");
+  const started = Date.now();
+  for (const hostile of ["```".repeat(200_000), `\`\`\`html\n<html>${"<p>".repeat(200_000)}`, `\`\`\`\n${"</html>".repeat(100_000)}\n\`\`\``]) madeProblem(hostile);
+  assert.ok(Date.now() - started < 1000);
+
+  assert.equal(loadEvalQuestions(write("make.json", [{ question: "Make a page about burns.", expect: "make", facts: ["ten minutes"] }]))[0].expect, "make");
+  assert.throws(() => loadEvalQuestions(write("wrong-expect.json", [{ question: "Make a page.", expect: "page" }])), /"expect" is "answer", "not-found" or "make"/);
+  const row = (extra) => ({ question: "a", model: "m", searched: ["library"], reads: 1, answer: "x", seconds: 2, factsFound: 1, factsTotal: 1, missing: [], rightSource: null, notFoundOk: null, empty: false, unverified: [], ...extra });
+  const rows = [row({ made: true, madeProblem: null }), row({ made: true, madeProblem: "code block not closed" }), row({ madeProblem: "no code block" }), row({})];
+  const summary = summarize("m", rows);
+  assert.equal(summary.made, 2);
+  assert.equal(summary.madeOk, 33, "of the three requests to make something, one result is whole");
+  const table = formatSummary([{ model: "m", run: 1, rows, summary }]).split("\n");
+  assert.match(table[0], /seconds +write step +made whole$/);
+  assert.match(table[1], / 2 +33%$/);
+  assert.match(formatRow(rows[1], 1), /write step +NOT WHOLE: code block not closed +a$/);
+  assert.match(formatRow(rows[0], 0), /write step +a$/);
+  assert.doesNotMatch(formatRow(rows[3], 3), /write step|NOT WHOLE/);
+  // Without the write step and without such requests the table has no columns for it.
+  const plain = [row({})];
+  assert.doesNotMatch(formatSummary([{ model: "m", run: 1, rows: plain, summary: summarize("m", plain) }]), /write step|made whole/);
+  const settings = { check: "always", think: "high", thinkBudget: 12000, checkThink: "high", checkThinkBudget: 12000 };
+  assert.equal(formatSettings({ ...settings, write: "auto", writeThink: false, writeThinkBudget: 12000, writeNumPredict: 16384 }), "check always; thinking high, at most 12000 tokens; write auto, thinking in the write round off, at most 12000 tokens");
 });

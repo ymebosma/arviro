@@ -23,7 +23,8 @@ const logged = [];
  * A stand-in for Ollama. What the model does follows from the user's words:
  * "again" answers at once and names two sources; "explode" thinks and then fails; anything else is searched for
  * (in the private source "wiki" when it is about the grandmother) and answered with what the search gave.
- * Asked to check its answer, the model writes CHECKED.
+ * Asked to check its answer, the model writes CHECKED. With the writing step (chat.write) it says that a message
+ * that starts with "Make" asks to make something, searches once, says it is ready, and writes a page from what it found.
  */
 function startFakeOllama() {
   const chats = [];
@@ -40,6 +41,16 @@ function startFakeOllama() {
       const line = (message, done = false) => res.write(`${JSON.stringify({ model: request.model, message, done })}\n`);
       const finish = () => { line({ role: "assistant", content: "" }, true); res.end(); };
       const text = String(last.content || "");
+      const note = (start) => last.role === "user" && text.startsWith(`(Note from Arviro, not the user: ${start}`);
+      const question = String(request.messages.findLast((message) => message.role === "user" && !String(message.content).startsWith("(Note from Arviro"))?.content || "");
+      const found = request.messages.findLast((message) => message.role === "tool");
+      if (note("do not answer yet")) { line({ role: "assistant", content: question.startsWith("Make") ? "MAKE" : "ASK" }); return finish(); }
+      if (note("the user asks you to make") && !found) {
+        line({ role: "assistant", content: "", tool_calls: [{ function: { name: "search_library", arguments: { source: question.includes("grandmother") ? "wiki" : "library", query: question } } }] });
+        return finish();
+      }
+      if (note("the user asks you to make")) { line({ role: "assistant", content: "READY" }); return finish(); }
+      if (note("now make what the user asked for")) { line({ role: "assistant", content: `\`\`\`html\n<html><body>${String(found?.content || "").slice(0, 600)}</body></html>\n\`\`\`` }); return finish(); }
       if (last.role === "user" && text.startsWith("(Note from Arviro, not the user: check your answer")) { line({ role: "assistant", content: CHECKED }); return finish(); }
       if (last.role === "user" && text.includes("again")) { line({ role: "assistant", content: "As I said before.\n\nSources: Imaginary Guide; Another Made-up Book" }); return finish(); }
       if (last.role === "user" && text.includes("explode")) {
@@ -190,6 +201,37 @@ test("with the check round only the final answer is sent", async () => {
     assert.equal(plain.choices[0].message.content, CHECKED);
   } finally {
     await checking.close();
+  }
+});
+
+test("the writing step through the endpoint: the result goes out once, and the public endpoint shows no private sources", async () => {
+  const writing = await startServer({}, { write: "auto", check: "always" });
+  try {
+    const request = { messages: [user("Make a page about grandmother Anna and the bakery.")] };
+    // With all sources the page is made from the private note.
+    const all = await (await ask(writing.url, "/v1", request)).json();
+    assert.match(all.choices[0].message.content, /^```html\n<html><body>[\s\S]*family\/grandmother\.md[\s\S]*<\/html>\n```$/);
+
+    ollama.chats.length = 0;
+    const open = await stream(writing.url, "/public/v1", request);
+    assert.equal(open.done, true);
+    assert.equal(open.contents.length, 1, "the word that ends the lookups is not sent as an answer");
+    assert.match(open.contents[0], /^```html\n<html>/);
+    assert.match(open.reasoning, /\[The user asks to make something/);
+    assert.doesNotMatch(JSON.stringify(open.chunks), /Utrecht|diary|grandmother\.md|READY/);
+    // Every round of the turn, the one that sorts the request included, offers the public sources only.
+    assert.equal(ollama.chats.length, 4);
+    const offered = ollama.chats.filter((chat) => chat.tools);
+    assert.equal(offered.length, 3);
+    for (const chat of offered) assert.deepEqual(chat.tools[0].function.parameters.properties.source.enum, ["library", "wikipedia", "wikivoyage", "maps"]);
+    assert.doesNotMatch(JSON.stringify(ollama.chats), /Utrecht|diary|grandmother\.md/, "nothing private reached the model");
+
+    // A question on the same endpoint is a turn as before, with its check round.
+    const asked = await stream(writing.url, "/v1", { messages: [user("How long should I cool a burn?")] });
+    assert.deepEqual(asked.contents, [CHECKED]);
+    assert.doesNotMatch(asked.reasoning, /asks to make something/);
+  } finally {
+    await writing.close();
   }
 });
 
