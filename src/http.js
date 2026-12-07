@@ -1,13 +1,17 @@
-// MCP over Streamable HTTP, for clients such as Open WebUI.
-// The server is stateless: every POST is handled on its own, and replies are plain JSON.
+// MCP over Streamable HTTP, for clients such as Open WebUI, and the chat as a model for chat apps (completions.js).
+// The server is stateless: every POST is handled on its own, and replies are plain JSON (the chat can stream).
 import crypto from "node:crypto";
 import http from "node:http";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { ConfigError, createAdmin } from "./admin.js";
+import { createChat } from "./chat.js";
+import { chunkWriter, completion, conversationFrom, MODEL_IDS, modelList, turnParts } from "./completions.js";
 import { createMcpServer, SERVER_NAME } from "./mcp.js";
-import { UserInputError } from "./text.js";
+import { ServiceError, UserInputError } from "./text.js";
 
 const MAX_BODY_BYTES = 1024 * 1024;
+// A chat app sends the whole conversation with every request.
+const MAX_CHAT_BODY_BYTES = 8 * 1024 * 1024;
 const LOOPBACK = new Set(["127.0.0.1", "::1", "localhost"]);
 const LOOPBACK_ADDRESSES = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
 
@@ -21,12 +25,12 @@ function rpcError(res, status, message, headers = {}, code = -32000) {
   send(res, status, { jsonrpc: "2.0", error: { code, message }, id: null }, headers);
 }
 
-async function readJson(req) {
+async function readJson(req, limit = MAX_BODY_BYTES) {
   const chunks = [];
   let size = 0;
   for await (const chunk of req) {
     size += chunk.length;
-    if (size > MAX_BODY_BYTES) throw new Error("Request body is too large.");
+    if (size > limit) throw new Error("Request body is too large.");
     chunks.push(chunk);
   }
   return JSON.parse(Buffer.concat(chunks).toString("utf8"));
@@ -40,9 +44,10 @@ function tokenMatches(header, token) {
 
 /**
  * Endpoints: POST /mcp (all sources), POST /public/mcp (public sources only), GET /health,
- * and the admin page under /admin/ (see admin.js) for connections from this computer.
- * `server.authToken` protects /mcp and the admin API; `server.publicToken` protects /public/mcp; the token for
- * all sources is also accepted on the public endpoint.
+ * the chat as a model under /v1 (all sources) and /public/v1 (public sources only): GET models and
+ * POST chat/completions, and the admin page under /admin/ (see admin.js) for connections from this computer.
+ * `server.authToken` protects /mcp, /v1 and the admin API; `server.publicToken` protects /public/mcp and /public/v1;
+ * the token for all sources is also accepted on the public endpoints.
  * @param {object} [options.admin]  `fetchImpl` and `platform` for the admin page's checks (tests)
  * @returns {Promise<{ url: string, port: number, replace(next): void, close(): Promise<void> }>}
  */
@@ -57,6 +62,7 @@ export function startHttpServer(arviro, { guard, version, log = () => {}, admin:
     if (previous !== next) previous.close();
   };
   const admin = settings.admin ? createAdmin({ getArviro: () => current, replace, guard, version, log, ...adminOptions }) : null;
+  const chat = createChat({ getArviro: () => current, guard, version, log, ...(adminOptions.fetchImpl ? { fetchImpl: adminOptions.fetchImpl } : {}) });
   // One HTTP connection is one guard session. Clients keep a connection open during a chat turn,
   // so a model that loops is slowed down without affecting other users.
   const connections = new WeakMap();
@@ -132,6 +138,56 @@ export function startHttpServer(arviro, { guard, version, log = () => {}, admin:
     }
   }
 
+  /**
+   * The chat for other chat apps: GET models and POST chat/completions, in the form of OpenAI's API.
+   * The path decides the scope, as for MCP; the model named in the request does not matter.
+   */
+  async function handleCompletions(req, res, scope, route) {
+    const fail = (status, message, type = "invalid_request_error", headers = {}) => send(res, status, { error: { message, type, code: null } }, headers);
+    if (!authorized(req, scope)) return fail(401, "Missing or wrong bearer token.", "authentication_error", { "www-authenticate": "Bearer" });
+    if (route === "models") {
+      if (req.method !== "GET") return fail(405, "Method not allowed.", "invalid_request_error", { allow: "GET" });
+      return send(res, 200, modelList(current.config, scope));
+    }
+    if (route !== "chat/completions") return fail(404, "Not found. Chat endpoints: models and chat/completions.");
+    if (req.method !== "POST") return fail(405, "Method not allowed.", "invalid_request_error", { allow: "POST" });
+    // A browser can only send JSON cross-site after a CORS preflight, which this server never answers.
+    if (!String(req.headers["content-type"] || "").startsWith("application/json")) return fail(415, "Send JSON.");
+    let body;
+    try { body = await readJson(req, MAX_CHAT_BODY_BYTES); } catch (error) { return fail(400, `Invalid request body: ${error.message}`); }
+    const controller = new AbortController();
+    res.on("close", () => controller.abort());
+    const model = MODEL_IDS[scope];
+    const writer = chunkWriter(model);
+    const write = (object) => res.write(`data: ${JSON.stringify(object)}\n\n`);
+    try {
+      // Without chat.model: the first chat model Ollama has.
+      const chosen = current.config.chat.model || (await chat.models().catch(() => []))[0];
+      // Each request is its own guard session, as each turn of the Chat tab is.
+      const events = chat.run({ messages: conversationFrom(body), model: chosen, signal: controller.signal, sessionKey: `completions:${scope}:${Date.now()}:${Math.random()}`, scope, answersOnly: true });
+      if (!body?.stream) return send(res, 200, await completion(events, model));
+      for await (const part of turnParts(events)) {
+        if (!res.headersSent) {
+          res.writeHead(200, { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-store", "x-accel-buffering": "no" });
+          write(writer.first());
+        }
+        write(writer.part(part));
+      }
+      write(writer.last());
+      res.end("data: [DONE]\n\n");
+    } catch (error) {
+      if (controller.signal.aborted) return res.end();
+      const safe = error instanceof UserInputError || error instanceof ServiceError;
+      if (!safe) log(`chat endpoint failed: ${error.stack || error.message}`);
+      const message = safe ? error.message : "The chat failed on the server side.";
+      if (!res.headersSent) return fail(error instanceof UserInputError ? 400 : 502, message, error instanceof UserInputError ? "invalid_request_error" : "server_error");
+      // The stream has begun: the message is the answer.
+      write(writer.part({ content: `[${message}]` }));
+      write(writer.last());
+      res.end("data: [DONE]\n\n");
+    }
+  }
+
   const server = http.createServer(async (req, res) => {
     try {
       const url = new URL(req.url || "/", "http://localhost");
@@ -143,7 +199,7 @@ export function startHttpServer(arviro, { guard, version, log = () => {}, admin:
       if (origin && !settings.allowedOrigins.includes(origin) && !(origin.toLowerCase() === `http://${host}` && allowedHosts.has(host))) return rpcError(res, 403, "Origin not allowed.");
 
       if (req.method === "GET" && url.pathname === "/health") {
-        return send(res, 200, { ok: true, name: SERVER_NAME, version, endpoints: { all: "/mcp", public: "/public/mcp", ...(adminAllowed(req) ? { admin: "/admin/" } : {}) } });
+        return send(res, 200, { ok: true, name: SERVER_NAME, version, endpoints: { all: "/mcp", public: "/public/mcp", chat: "/v1", publicChat: "/public/v1", ...(adminAllowed(req) ? { admin: "/admin/" } : {}) } });
       }
       if (url.pathname === "/admin/" || url.pathname.startsWith("/admin/")) return handleAdmin(req, res, url);
       if (url.pathname === "/" || url.pathname === "/admin") {
@@ -151,6 +207,8 @@ export function startHttpServer(arviro, { guard, version, log = () => {}, admin:
         res.writeHead(302, { location: "/admin/" });
         return res.end();
       }
+      if (url.pathname.startsWith("/v1/")) return await handleCompletions(req, res, "all", url.pathname.slice("/v1/".length));
+      if (url.pathname.startsWith("/public/v1/")) return await handleCompletions(req, res, "public", url.pathname.slice("/public/v1/".length));
       const scope = url.pathname === "/mcp" ? "all" : url.pathname === "/public/mcp" ? "public" : null;
       if (!scope) return rpcError(res, 404, "Not found. MCP endpoints: /mcp and /public/mcp.");
       if (!authorized(req, scope)) return rpcError(res, 401, "Missing or wrong bearer token.", { "www-authenticate": "Bearer" });
