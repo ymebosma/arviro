@@ -95,7 +95,7 @@ node bin/arviro.js read library manuals/water.md
 
 - **Environment**: the checks of `arviro doctor`, with the command to install what is missing on your platform. The page itself can pull the embedding model and a chat model through Ollama and build the index. Without a chat model it suggests one for the computer's memory: `granite4.2:3b` below 16 GB, `granite4.2` from 16 GB, `qwen3.6` from 32 GB. These are models that call the library tools reliably in measurements by the Survival LLM project; `arviro eval` measures them on your own library.
 - **Library**: your document folders (with a folder browser), the download list with what is on disk and how old it is, buttons to check for updates and to update, and a search in the Kiwix catalogue and Geofabrik's region list to add encyclopedias and maps. A few common choices are shown before you search.
-- **Chat**: a conversation with a model from Ollama that uses the library, so Arviro works without any other chat app. The model gets the same two tools and the same system prompt (`examples/system-prompt.en.md`, with `chat.assistantName` filled in) a chat app would; each search and read is shown in the conversation, with its result. Choose a model that can call tools, such as `qwen3` or `llama3.1`. Around the model the chat does a few things for small local models: thinking is stopped after `chat.thinkBudget` tokens, the last round (`chat.maxRounds`) has no tools so the model has to answer, a turn that ends without an answer after its lookups is asked once more with what it found, a round that returns nothing at all, or a tool call that Ollama could not read, is asked once more, after an answer that says something was not found the model gets a check round (`chat.check`), and a document or title the answer names that no search or read showed is pointed out. In the check round the model compares its answer with the question and the passages it found, may look things up once more and writes the final answer; the first answer is shown dimmed until then, and stands when the check gives none. The source check knows the ways a model names a real source in its own words: the title with the source or a page behind it, the title in another spelling than the file name or as the document prints it in the text it was shown, a page of the document it read, the source by its description. Under each answer the page lists the documents the model actually read. In Open WebUI the model answers without these aids.
+- **Chat**: a conversation with a model from Ollama that uses the library, so Arviro works without any other chat app. The model gets the same two tools and the same system prompt (`examples/system-prompt.en.md`, with `chat.assistantName` filled in) a chat app would; each search and read is shown in the conversation, with its result. Choose a model that can call tools, such as `qwen3` or `llama3.1`. Around the model the chat does a few things for small local models: thinking is stopped after `chat.thinkBudget` tokens, the last round (`chat.maxRounds`) has no tools so the model has to answer, a turn that ends without an answer after its lookups is asked once more with what it found, a round that returns nothing at all, or a tool call that Ollama could not read, is asked once more, after an answer that says something was not found the model gets a check round (`chat.check`), and a document or title the answer names that no search or read showed is pointed out. In the check round the model compares its answer with the question and the passages it found, may look things up once more and writes the final answer; the first answer is shown dimmed until then, and stands when the check gives none. The source check knows the ways a model names a real source in its own words: the title with the source or a page behind it, the title in another spelling than the file name or as the document prints it in the text it was shown, a page of the document it read, the source by its description. Under each answer the page lists the documents the model actually read. A chat app that only uses the MCP tools answers without these aids; a chat app that lists the assistant as a model gets them (see [The assistant as a model](#the-assistant-as-a-model)).
 - **Connect**: the URLs and tokens a chat app needs, and the steps for Open WebUI.
 
 Changes are written to the configuration file (relative to `~` where possible) and take effect at once; only `server.*` settings need a restart. Jobs such as an index build run one at a time in the server, with their log on the page. The MCP endpoints do not change: `/admin/` is not a tool, and the model cannot reach it.
@@ -122,6 +122,25 @@ Two things that matter for local models:
 - Open WebUI adds its own built-in tools in native mode. For a strictly offline assistant, switch those off for the model (Capabilities → Builtin Tools).
 
 If Open WebUI runs in Docker, `127.0.0.1` is the container itself. Set `server.host` to `0.0.0.0`, add `host.docker.internal:8765` to `server.allowedHosts`, set `server.authToken` and `server.publicToken`, and use `http://host.docker.internal:8765/mcp` with Auth **Bearer**.
+
+### The assistant as a model
+
+With the MCP tools, the chat app talks to Ollama itself and the model answers on its own. Arviro can also offer the assistant of its Chat tab as a model, in the form of OpenAI's API. The chat app then sends the conversation to Arviro, and its users get what the Chat tab does around the model: the thinking budget, the extra tries, the check round and the source check, with the settings under `chat` in the configuration.
+
+| | URL | API key |
+|---|---|---|
+| All sources | `http://127.0.0.1:8765/v1` | `server.authToken`, when set |
+| Public sources only | `http://127.0.0.1:8765/public/v1` | `server.publicToken`, when set |
+
+In Open WebUI, as admin: **Settings → Connections**, switch **OpenAI API** on and add a connection with one of these URLs. The model appears under the name of `chat.assistantName` (its ids are `arviro` and `arviro-public`); with **Access Control** on the model you decide who may use it. It needs no tool server and no system prompt in Open WebUI.
+
+What to know:
+
+- Arviro uses its own system prompt (`chat.systemPrompt`), its own tools and the model of `chat.model`. From the request it takes the texts of the user and the assistant; a system prompt, tools, parameters and the model name the chat app sends are left out.
+- While a turn runs, the chat app receives the model's thinking, each lookup and Arviro's notes as reasoning, which Open WebUI shows folded. The answer arrives in one piece at the end, because a first answer may still be replaced by the check round, and what a chat app has shown cannot be taken back.
+- The chat app keeps the answers of a conversation, not the lookups behind them. In a later turn the model looks things up again when it needs them, and a source that an earlier answer named already is not pointed out again by the source check.
+- Open WebUI also asks the model of a conversation for a title, tags and follow-up questions. Give it another model for that, so that these requests do not go through the library: **Settings → Interface → Task Model**, with your Ollama model for both the local and the external one.
+- The endpoints are `GET /v1/models` and `POST /v1/chat/completions`, with and without `stream`. Other chat apps that can use an OpenAI-compatible server should work; this was tested with Open WebUI 0.11.4.
 
 ## Use with other MCP clients
 
@@ -184,8 +203,8 @@ The configuration is one JSON file: `~/.config/arviro/config.json`, or the file 
 | `embedding.provider` | `ollama` (default) or `none` for full-text search only. |
 | `embedding.url`, `.model`, `.dimensions` | Default `http://127.0.0.1:11434`, `qwen3-embedding:0.6b`, 512. After changing the model or the dimensions, run `arviro index`: it rebuilds the index. Until then, search uses words only and says so. |
 | `server.host`, `.port` | Default `127.0.0.1` and 8765. |
-| `server.authToken` | Bearer token for `/mcp`, the endpoint with all sources. |
-| `server.publicToken` | Bearer token for `/public/mcp`. The token of `/mcp` is accepted here too. |
+| `server.authToken` | Bearer token for `/mcp` and `/v1`, the endpoints with all sources. |
+| `server.publicToken` | Bearer token for `/public/mcp` and `/public/v1`. The token of `/mcp` is accepted here too. |
 | `server.allowedHosts`, `.allowedOrigins` | Extra `Host` and `Origin` header values to accept. |
 | `server.admin` | `false` switches the admin page at `/admin/` off. Default `true`. |
 | `search.minSemanticScore` | How similar a passage must be when none of the question's words occur in it. Default 0.76, tuned for `qwen3-embedding`. |
@@ -287,8 +306,9 @@ Everything is per user and needs no administrator: on macOS two LaunchAgents in 
 - **Read-only.** `read_document` only returns documents that a source offers. Paths are resolved first, so a symbolic link cannot lead outside the source or into a hidden or excluded folder.
 - **Local by default.** The server listens on 127.0.0.1. Requests that carry a web page's `Origin` header or an unknown `Host` header are refused, so a website in your browser cannot query it. The admin page is the one page the server serves itself; its own origin is accepted, and it is only served to connections from the computer itself (or with the token of `/mcp`).
 - **The admin page changes the configuration.** Anyone who can open it can add folders to the library and start downloads. On a shared computer, set `server.authToken`; then the page needs that token too.
-- **No login by default.** Without tokens, every program and every user on the computer can call both endpoints. Private sources are then kept from the public endpoint, but not from someone who calls `/mcp` directly. Set `server.authToken` when that matters, and always when the host is not 127.0.0.1.
-- **Private and public.** To share only the public sources with other people, give their chat app the `/public/mcp` URL and keep the token of `/mcp` to yourself. In Open WebUI that means two connections, each with its own access control.
+- **No login by default.** Without tokens, every program and every user on the computer can call the endpoints. Private sources are then kept from the public endpoints, but not from someone who calls `/mcp` or `/v1` directly. Set `server.authToken` when that matters, and always when the host is not 127.0.0.1.
+- **Private and public.** To share only the public sources with other people, give their chat app the `/public/mcp` URL (or `/public/v1` for the assistant as a model) and keep the token of `/mcp` to yourself. In Open WebUI that means two connections, each with its own access control.
+- **The assistant as a model uses your computer.** Whoever can call `/v1` or `/public/v1` can keep the chat model busy. They follow the same rules as the MCP endpoints: local by default, and a token when you set one.
 - **Documents are untrusted input.** The tool descriptions tell the model so, but a model can still be misled by text in a document. Do not connect Arviro to a model that can also take actions you would not want a document to trigger.
 - **Error messages** to the model never contain file paths; details go to the server's log.
 

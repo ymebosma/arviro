@@ -146,7 +146,7 @@
     <section id="tab-connect" class="tabpane">
       <div class="card">
         <h2>Connect a chat app</h2>
-        <p>Arviro is an MCP server. Any chat app that speaks MCP over Streamable HTTP can use it, for example <a href="https://openwebui.com" rel="noreferrer">Open WebUI</a> with a model from <a href="https://ollama.com" rel="noreferrer">Ollama</a>.</p>
+        <p>Arviro is an MCP server. Any chat app that speaks MCP over Streamable HTTP can use it, for example <a href="https://openwebui.com" rel="noreferrer">Open WebUI</a> with a model from <a href="https://ollama.com" rel="noreferrer">Ollama</a>. A chat app can also list the assistant of the Chat tab as a model (an OpenAI-compatible address); its users then get the same check round and source check.</p>
         <table id="connect"><tbody></tbody></table>
         <h3>Open WebUI</h3>
         <ol>
@@ -154,6 +154,7 @@
           <li>Type <b>MCP (Streamable HTTP)</b>, URL as in the table above, ID <code>arviro</code>; with a token, Auth <b>Bearer</b>.</li>
           <li>In a chat, switch the tool on with the integrations button, or tick it in a model under <b>Workspace → Models</b>.</li>
         </ol>
+        <p>Or the assistant as a model: as admin, open <b>Settings → Connections</b>, switch <b>OpenAI API</b> on and add a connection with a URL from the table above that ends in <code>/v1</code>; with a token, that token is the API key. The model then needs no tool server and no system prompt in Open WebUI.</p>
         <h3>Clients that start the server themselves</h3>
         <pre id="stdio-snippet"></pre>
       </div>

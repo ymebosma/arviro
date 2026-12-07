@@ -145,6 +145,8 @@ function renderConnect(overview) {
   const rows = [
     ["All sources", `${base}/mcp`, server.hasToken ? "Bearer token: server.authToken" : "no token"],
     ["Public sources only", `${base}/public/mcp`, server.hasPublicToken ? "Bearer token: server.publicToken" : "no token"],
+    ["The assistant as a model, all sources", `${base}/v1`, server.hasToken ? "API key: server.authToken" : "no key"],
+    ["The assistant as a model, public sources only", `${base}/public/v1`, server.hasPublicToken ? "API key: server.publicToken" : "no key"],
     ["This page", `${base}/admin/`, "from this computer"],
   ];
   $("#connect tbody").replaceChildren(...rows.map(([label, url, note]) => el("tr", {}, [

@@ -18,6 +18,8 @@ const DEFAULT_PROMPT_FILE = new URL("../examples/system-prompt.en.md", import.me
 const MAX_MESSAGE_CHARS = 20_000;
 const MAX_HISTORY = 60;
 const TOOL_PREVIEW_CHARS = 1200;
+// How much of the earlier answers is searched for a source this answer names again (answersOnly).
+const EARLIER_ANSWER_CHARS = 200_000;
 const RESCUE_EXCERPTS = 4;
 const RESCUE_EXCERPT_CHARS = 2500;
 // The check round may look things up this many rounds more, then it has to answer.
@@ -66,6 +68,19 @@ function cleanHistory(messages) {
   }
   if (!kept.length || kept.at(-1).role !== "user") throw new UserInputError("The last message must be from the user.");
   return kept;
+}
+
+/** The text of the earlier answers in a conversation, newest first, lower case and bounded. */
+function earlierAnswers(history) {
+  const texts = [];
+  let size = 0;
+  for (const message of history.toReversed()) {
+    if (message.role !== "assistant" || !message.content) continue;
+    texts.push(message.content.toLowerCase());
+    size += message.content.length;
+    if (size > EARLIER_ANSWER_CHARS) break;
+  }
+  return texts.join("\n");
 }
 
 /** Parse Ollama's NDJSON stream into objects. */
@@ -130,8 +145,8 @@ export function createChat({ getArviro, guard, version, log = () => {}, fetchImp
   }
 
   /** An MCP client connected to a fresh in-memory server for this conversation turn. */
-  async function connectTools(arviro, sessionKey) {
-    const server = createMcpServer(arviro, { scope: "all", guard, version, log, sessionKey });
+  async function connectTools(arviro, sessionKey, scope) {
+    const server = createMcpServer(arviro, { scope, guard, version, log, sessionKey });
     const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
     const client = new Client({ name: "arviro-chat", version });
     await Promise.all([server.connect(serverSide), client.connect(clientSide)]);
@@ -154,21 +169,25 @@ export function createChat({ getArviro, guard, version, log = () => {}, fetchImp
    * { type: "draft", message } (the answer so far goes through the check round; the final message replaces it),
    * and last { type: "turn", read, seen, unverified, looked, rescued, thinkCut, reasked, checked, checkChanged, checkSetAside, rounds }
    * (and checkAnswer, what the check wrote, when it was set aside).
+   * @param {"all"|"public"} [options.scope]  "public" leaves the private sources out of the tools and the source check
+   * @param {boolean} [options.answersOnly]  the conversation holds the answers of earlier turns without their lookups
+   *   (a chat app keeps only the text): a source an earlier answer named already was checked in its own turn
    */
-  async function* run({ messages, model, signal, sessionKey = "chat" }) {
+  async function* run({ messages, model, signal, sessionKey = "chat", scope = "all", answersOnly = false }) {
     const arviro = getArviro();
     const { config } = arviro;
     if (config.embedding.provider !== "ollama" && !config.chat.url) throw new UserInputError("The chat needs Ollama; set embedding.url or chat.url.");
     const url = config.chat.url || config.embedding.url;
     const chosen = String(model || config.chat.model || "").trim();
     if (!chosen) throw new UserInputError("Choose a model first.");
-    if (!arviro.sources("all").length) throw new UserInputError("There are no sources yet; add some under Library.");
+    if (!arviro.sources(scope).length) throw new UserInputError(scope === "all" ? "There are no sources yet; add some under Library." : "There are no public sources yet.");
     const history = [{ role: "system", content: systemPrompt(config) }, ...cleanHistory(messages)];
     const ledger = ledgerFromHistory(history);
+    const namedBefore = answersOnly ? earlierAnswers(history) : "";
     const facts = { looked: false, rescued: false, thinkCut: false, reasked: 0, checked: false, checkChanged: false, checkSetAside: false, rounds: 0 };
     // What the check round wrote when it was set aside, for `arviro eval`.
     let setAside = null;
-    const tools = await connectTools(arviro, sessionKey);
+    const tools = await connectTools(arviro, sessionKey, scope);
 
     /** One request to Ollama, streamed. Returns { content, toolCalls, doneReason, cut } once the model is done. */
     async function* ask({ outgoing, offerTools, think, budget }) {
@@ -358,7 +377,7 @@ export function createChat({ getArviro, guard, version, log = () => {}, fetchImp
           }
         }
         if (!toolCalls.length) {
-          const unverified = checkCitations(content, ledger, { sources: arviro.sources("all") });
+          const unverified = checkCitations(content, ledger, { sources: arviro.sources(scope) }).filter((item) => !namedBefore.includes(item.toLowerCase()));
           if (unverified.length) {
             const warning = `\n\n[Arviro did not find ${unverified.map((item) => `"${item}"`).join(", ")} among the documents searched or read in this conversation; check it before relying on it.]`;
             content += warning;
