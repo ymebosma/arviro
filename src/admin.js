@@ -70,10 +70,10 @@ export function listFolders(requested) {
  * @param {() => object} options.getArviro   the running application
  * @param {(next: object) => void} options.replace   swap in a new application after the configuration changed
  */
-export function createAdmin({ getArviro, replace, guard, version, log = () => {}, fetchImpl = fetch, platform = process.platform, binDir = userBinDir(platform), kiwixToolsUrl = KIWIX_TOOLS_URL }) {
+export function createAdmin({ getArviro, replace, guard, version, log = () => {}, fetchImpl = fetch, platform = process.platform, binDir = userBinDir(platform), kiwixToolsUrl = KIWIX_TOOLS_URL, memory = null }) {
   const jobs = createJobs(log);
   const config = () => getArviro().config;
-  const chat = createChat({ getArviro, guard, version, log, fetchImpl });
+  const chat = createChat({ getArviro, guard, version, log, fetchImpl, memory });
   // One catalogue per pair of catalogue URLs, so that its cache of Geofabrik's region list survives a reload.
   let catalogueCache = null;
   function catalogue() {

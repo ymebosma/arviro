@@ -99,6 +99,18 @@ test("each endpoint has its own optional token", () => {
   assert.equal(normalizeConfig({}).server.authToken, null);
 });
 
+test("doctor says where conversations are saved, and when that is a public source", async () => {
+  const withRemember = (remember) => normalizeConfig({ sources: { library: { path: "x" }, notes: { path: "y", private: true } }, embedding: { provider: "none" }, chat: { remember } });
+  const report = async (remember) => (await checkEnvironment(withRemember(remember), { index: { exists: false }, sources: [] }, { platform: "linux" })).find((check) => check.id === "remember");
+  assert.equal(await report(undefined), undefined);
+  const apart = await report({ all: "notes", public: "library" });
+  assert.equal(apart.ok, true);
+  assert.equal(apart.detail, "with all sources: saved in notes (private); with the public sources: saved in library (public)");
+  const together = await report({ all: "library", public: "library" });
+  assert.equal(together.ok, true);
+  assert.match(together.detail, /mind that library is not private: whoever can use the public endpoints can find the conversations held with all sources/);
+});
+
 test("the example configuration in the repository is valid", () => {
   const examplePath = fileURLToPath(new URL("../arviro.config.example.json", import.meta.url));
   const config = normalizeConfig(JSON.parse(fs.readFileSync(examplePath, "utf8")), { configPath: examplePath });
@@ -110,6 +122,7 @@ test("the example configuration in the repository is valid", () => {
   assert.deepEqual(config.library.downloads, []);
   assert.equal(config.chat.assistantName, "the assistant");
   assert.equal(config.chat.check, "not-found", "the check round runs after a \"not found\" answer unless the owner chooses otherwise");
+  assert.deepEqual(config.chat.remember, {}, "conversations are not saved unless the owner says where");
 });
 
 test("invalid configurations are rejected with a clear message", () => {
@@ -133,6 +146,15 @@ test("invalid configurations are rejected with a clear message", () => {
   assert.equal(think("low").checkThink, "low");
   assert.throws(() => think("very high"), /chat\.think is true, false, or the name of a thinking level/);
   assert.throws(() => normalizeConfig({ sources: { library: { path: "x" } }, chat: { checkThink: "x-1" } }), /chat\.checkThink is true, false/);
+  // chat.remember names, per scope, a document source for the conversations.
+  const remember = (value, extra = {}) => normalizeConfig({ sources: { library: { path: "x" }, notes: { path: "y", private: true } }, chat: { remember: value }, ...extra }).chat.remember;
+  assert.deepEqual(remember(undefined), {});
+  assert.deepEqual(remember({ all: "notes", public: "library" }), { all: "notes", public: "library" });
+  assert.deepEqual(remember({ all: "notes", public: null }), { all: "notes" });
+  assert.throws(() => remember("notes"), /chat\.remember must be an object/);
+  assert.throws(() => remember({ everyone: "notes" }), /chat\.remember\.everyone: the scopes are "all" and "public"/);
+  assert.throws(() => remember({ all: "diary" }), /chat\.remember\.all: "diary" is not a document source/);
+  assert.throws(() => remember({ public: "wikivoyage" }, { kiwix: { zimDir: fixture.zimDir } }), /chat\.remember\.public: "wikivoyage" is not a document source/);
   assert.throws(() => normalizeConfig({ sources: { "Bad Id": { path: "x" } } }), ConfigError);
   assert.throws(() => normalizeConfig({ sources: { maps: { path: "x" } } }), /reserved/);
   assert.throws(() => normalizeConfig({ sources: { docs: {} } }), /path is required/);

@@ -38,13 +38,14 @@ function realPathOrSelf(target) {
  * `relative` is the path a document is cited by; `file` is the file its text comes from.
  * `incomplete` holds the ids of sources with a folder or file that could not be read; for those,
  * nothing is removed from the index, so an unmounted disk does not wipe a source.
+ * With `only`, a list of source ids, the other sources are left out.
  */
-export function listDocuments(config, log = () => {}) {
+export function listDocuments(config, log = () => {}, only = null) {
   const items = [];
   const incomplete = new Set();
   const toPosix = (value) => value.split(path.sep).join("/");
   for (const source of Object.values(config.sources)) {
-    if (source.type !== "documents") continue;
+    if (source.type !== "documents" || (only && !only.includes(source.id))) continue;
     const root = realPathOrSelf(source.root);
     const nested = new Set(source.nested.map(realPathOrSelf));
     const stack = [root];
@@ -123,9 +124,13 @@ function inTransaction(db, work) {
   }
 }
 
-async function indexDocuments(db, config, embedder, log) {
-  const { items, incomplete } = listDocuments(config, log);
-  const existing = new Map(db.prepare("SELECT id, corpus, path, content_path, kind, signature FROM sources").all().map((row) => [`${row.corpus}:${row.path}`, row]));
+async function indexDocuments(db, config, embedder, log, only = null) {
+  const { items, incomplete } = listDocuments(config, log, only);
+  // With `only`, the documents of the other sources are not looked at, so they are not taken for removed either.
+  const rows = only
+    ? db.prepare(`SELECT id, corpus, path, content_path, kind, signature FROM sources WHERE corpus IN (${only.map(() => "?").join(",")})`).all(...only)
+    : db.prepare("SELECT id, corpus, path, content_path, kind, signature FROM sources").all();
+  const existing = new Map(rows.map((row) => [`${row.corpus}:${row.path}`, row]));
   const seen = new Set();
   const pending = [];
   let unchanged = 0;
@@ -156,6 +161,7 @@ async function indexDocuments(db, config, embedder, log) {
   const insertSource = db.prepare("INSERT INTO sources(corpus,path,content_path,kind,title,signature,indexed_at) VALUES(?,?,?,?,?,?,?)");
   const insertChunk = db.prepare("INSERT INTO chunks(source_id,ordinal,page,line_start,line_end,content,embedding) VALUES(?,?,?,?,?,?,?)");
   const insertFts = db.prepare("INSERT INTO chunks_fts(rowid,content,title,source_path) VALUES(?,?,?,?)");
+  const stored = db.prepare("SELECT id FROM sources WHERE corpus=? AND path=?");
   let indexed = 0;
   let chunksAdded = 0;
   let notEmbedded = 0;
@@ -187,7 +193,9 @@ async function indexDocuments(db, config, embedder, log) {
       const embeddings = jobs.slice(cursor, cursor + chunks.length).map((job) => job.embedding);
       cursor += chunks.length;
       inTransaction(db, () => {
-        const prior = existing.get(key);
+        // Asked now, not taken from the list made at the start: another run (the conversations of chat.remember are
+        // indexed while the server runs) may have stored this document in the meantime.
+        const prior = stored.get(item.corpus, item.relative);
         if (prior) deleteSource(db, prior.id);
         const source = insertSource.run(item.corpus, item.relative, item.content, item.kind, title, signature, new Date().toISOString());
         for (let ordinal = 0; ordinal < chunks.length; ordinal += 1) {
@@ -224,9 +232,15 @@ function storedDimensions(db, meta) {
  * Update the index for all configured document sources and map regions.
  * @param {object} options
  * @param {boolean} [options.full]  rebuild everything instead of only what changed
+ * @param {string[]} [options.only]  update the documents of these sources only, in an index that exists and is
+ *   current; maps and the other sources are left alone. When the index needs a build first, nothing is done and
+ *   the summary says why (`skipped`).
  * @returns summary with counts
  */
-export async function buildIndex(config, embedder, { log = () => {}, full = false } = {}) {
+export async function buildIndex(config, embedder, { log = () => {}, full = false, only = null } = {}) {
+  const unbuilt = "the index has not been built yet; run the index command";
+  // Not opened for writing: that would leave an empty index where there was none.
+  if (only && !fs.existsSync(config.indexPath)) return { skipped: unbuilt };
   const db = openIndexForWrite(config.indexPath);
   try {
     const meta = readMeta(db);
@@ -236,6 +250,10 @@ export async function buildIndex(config, embedder, { log = () => {}, full = fals
       : meta.model && meta.model !== embedder.model ? `the embedding model changed (${meta.model} -> ${embedder.model})`
         : before !== null && before !== dimensions ? `the embedding size changed (${before} -> ${dimensions})`
           : full ? "a full rebuild was requested" : null;
+    if (only) {
+      if (!meta.version || reason) return { skipped: reason ? `${reason}; run the index command` : unbuilt };
+      return { documents: await indexDocuments(db, config, embedder, log, only), only };
+    }
     if (reason) {
       log(`${reason}: rebuilding everything`);
       db.exec("DELETE FROM chunks_fts; DELETE FROM chunks; DELETE FROM sources; DELETE FROM osm_fts; DELETE FROM osm_objects; DELETE FROM osm_sources;");

@@ -12,6 +12,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { saysNotFound } from "./answers.js";
 import { checkCitations, createLedger, ledgerFromHistory } from "./citations.js";
 import { createMcpServer } from "./mcp.js";
+import { TOOL_SEARCH } from "./names.js";
 import { isEmbeddingModel } from "./setup.js";
 import { normalizeComparable, UserInputError } from "./text.js";
 
@@ -47,6 +48,13 @@ export const NOTES = Object.freeze({
   gather: "(Note from Arviro, not the user: the user asks you to make something. Do not write it yet, not in your thinking either. First look it up in the library as you would for a question: search, try other words or another source when a search gives nothing, and read the document that fits best. When you have what you need, or the library does not have it, reply with the single word READY.)",
   write: "(Note from Arviro, not the user: now make what the user asked for. Write it once, straight into your answer; do not draft it in your thinking first. Code (a page, a script, a drawing) goes in one code block, complete, so that it works as it is. Take the facts in it from the passages you found and add none of your own. Under it, name your sources and say in a sentence or two which details the passages do not give. If the passages do not hold what is needed, say so instead. Write in the language of the user, and do not mention this note.)",
 });
+/**
+ * What the model is told, after its system prompt, when the conversations of its scope are saved (chat.remember).
+ * Without it a model that is asked to remember something says that it cannot.
+ */
+export function rememberNote(source) {
+  return `(Note from Arviro: this conversation is saved when you have answered. A later conversation can find it with ${TOOL_SEARCH} in the source "${source}"; a search now does not show this conversation itself. When the user asks you to remember something, say that it is kept there; you cannot write anything yourself.)`;
+}
 // A tool call written out as text instead of made: some models do this when they get no tools.
 const TOOL_MARKUP = ["<tool_call", "<function", "{\"name\": \"search_library", "{\"name\": \"read_document"];
 
@@ -156,8 +164,9 @@ export function outsideCode(answer) {
  * @param {object} options
  * @param {() => object} options.getArviro
  * @param {object} options.guard   the repeat guard shared with the HTTP endpoints
+ * @param {object} [options.memory]  saves the conversations (conversations.js, chat.remember); without it nothing is saved
  */
-export function createChat({ getArviro, guard, version, log = () => {}, fetchImpl = fetch }) {
+export function createChat({ getArviro, guard, version, log = () => {}, fetchImpl = fetch, memory = null }) {
   /** The system prompt with the assistant's name filled in: Arviro is the software, the assistant has its own name. */
   function systemPrompt(config) {
     const file = config.chat.systemPrompt || DEFAULT_PROMPT_FILE;
@@ -168,8 +177,8 @@ export function createChat({ getArviro, guard, version, log = () => {}, fetchImp
   }
 
   /** An MCP client connected to a fresh in-memory server for this conversation turn. */
-  async function connectTools(arviro, sessionKey, scope) {
-    const server = createMcpServer(arviro, { scope, guard, version, log, sessionKey });
+  async function connectTools(arviro, sessionKey, scope, exclude) {
+    const server = createMcpServer(arviro, { scope, guard, version, log, sessionKey, exclude });
     const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
     const client = new Client({ name: "arviro-chat", version });
     await Promise.all([server.connect(serverSide), client.connect(clientSide)]);
@@ -204,13 +213,18 @@ export function createChat({ getArviro, guard, version, log = () => {}, fetchImp
     const chosen = String(model || config.chat.model || "").trim();
     if (!chosen) throw new UserInputError("Choose a model first.");
     if (!arviro.sources(scope).length) throw new UserInputError(scope === "all" ? "There are no sources yet; add some under Library." : "There are no public sources yet.");
-    const history = [{ role: "system", content: systemPrompt(config) }, ...cleanHistory(messages)];
+    // The source that keeps the conversations of this scope, when the model can search it.
+    const kept = arviro.sources(scope).find((source) => source.id === config.chat.remember[scope])?.id;
+    const history = [{ role: "system", content: `${systemPrompt(config)}${kept ? `\n\n${rememberNote(kept)}` : ""}` }, ...cleanHistory(messages)];
     const ledger = ledgerFromHistory(history);
     const namedBefore = answersOnly ? earlierAnswers(history) : "";
     const facts = { looked: false, rescued: false, thinkCut: false, reasked: 0, checked: false, checkChanged: false, checkSetAside: false, made: false, rounds: 0 };
     // What the check round wrote when it was set aside, for `arviro eval`.
     let setAside = null;
-    const tools = await connectTools(arviro, sessionKey, scope);
+    // The conversation as it is remembered (chat.remember): a search leaves its own document out, and the answer
+    // of this turn is saved with it.
+    const remembered = memory?.open(messages, scope) ?? null;
+    const tools = await connectTools(arviro, sessionKey, scope, remembered?.exclude ?? []);
 
     /** One request to Ollama, streamed. Returns { content, toolCalls, doneReason, cut } once the model is done. */
     async function* ask({ outgoing, offerTools, think, budget, numPredict = config.chat.numPredict }) {
@@ -470,6 +484,7 @@ export function createChat({ getArviro, guard, version, log = () => {}, fetchImp
           }
           const assistant = { role: "assistant", content };
           history.push(assistant);
+          remembered?.save(content);
           yield { type: "message", message: assistant };
           yield { type: "turn", read: [...ledger.read.values()], seen: ledger.onlySeen(), unverified, ...facts, ...(facts.checkSetAside ? { checkAnswer: setAside } : {}) };
           return;
