@@ -6,7 +6,7 @@ Arviro is a small [MCP](https://modelcontextprotocol.io) server that lets a loca
 - **Kiwix ZIM files** such as an offline Wikipedia or Wikivoyage;
 - **OpenStreetMap extracts**, for questions about places and what is near them.
 
-Everything runs on your own computer. Arviro only reads; it cannot change your files, and the server does not use the internet. The only exception is `arviro library update`, a command for you that downloads new editions of ZIM files and map extracts.
+Everything runs on your own computer. Arviro only reads; it cannot change your files, and the server does not use the internet. The only exception is `arviro library`, a command for you: `update` downloads new editions of ZIM files and map extracts, and `check` and `update` ask Ollama's library whether your models have a newer version.
 
 It is made for chat apps that speak MCP, such as [Open WebUI](https://openwebui.com) with a model served by [Ollama](https://ollama.com). It also has a chat page of its own, so that Ollama and Arviro are all you need.
 
@@ -223,6 +223,7 @@ The configuration is one JSON file: `~/.config/arviro/config.json`, or the file 
 | `library.keepOldEditions` | Keep earlier editions of a ZIM file after a newer one is downloaded. Default `false`: they are deleted. |
 | `library.kiwixCatalog` | The Kiwix catalogue to ask for the latest editions. Default `https://library.kiwix.org/catalog/v2`. |
 | `library.geofabrikIndex` | Geofabrik's region list, used by the admin page. Default `https://download.geofabrik.de/index-v1-nogeom.json`. |
+| `library.ollamaRegistry` | Where `library check` and `library update` ask whether there is a newer version of the models in Ollama. Default `https://registry.ollama.ai`; `false` switches the question off. |
 | `embedding.provider` | `ollama` (default) or `none` for full-text search only. |
 | `embedding.url`, `.model`, `.dimensions` | Default `http://127.0.0.1:11434`, `qwen3-embedding:0.6b`, 512. After changing the model or the dimensions, run `arviro index`: it rebuilds the index. Until then, search uses words only and says so. |
 | `server.host`, `.port` | Default `127.0.0.1` and 8765. |
@@ -289,7 +290,7 @@ The commands:
 
 ```bash
 arviro library status             # what is there, how big it is, how old it is, and when it was last verified
-arviro library check              # asks the servers whether newer editions exist; downloads nothing
+arviro library check              # asks the servers whether newer editions exist, also of the models in Ollama; downloads nothing
 arviro library update             # downloads what is missing or newer, checks the checksums, then runs the index
 arviro library update lu --force  # downloads one item again, even when it is up to date
 arviro library verify             # recomputes the checksums of the files on disk
@@ -298,6 +299,17 @@ arviro library verify             # recomputes the checksums of the files on dis
 `status` also lists ZIM files and map regions that are not in `library.downloads`, so you see everything that is there. The admin page adds files from the web under **Library**; a numbered series is added in the configuration file. A download goes to a `.part` file next to its destination and is only put in place when it is complete and its checksum matches; an interrupted download continues where it stopped the next time. A document without a checksum is the exception: it is fetched whole on every attempt and a failed attempt leaves nothing behind, because a web page can differ with every request and nothing would notice two versions glued together. What was downloaded, with its checksum, is kept in `library.json` in `dataDir`.
 
 After a download, `update` runs `arviro index` (switch that off with `--no-index` or `library.indexAfterUpdate`). A running `arviro serve` picks up the new index by itself, but it lists ZIM files when it starts: restart it after a new ZIM edition has arrived.
+
+`check` and `update` (without names) end with a list of the models in Ollama and whether Ollama's library has a newer version of each:
+
+```
+Models in Ollama:
+qwen3.6:latest        chat model; NEWER at Ollama; get it with: ollama pull qwen3.6:latest; `arviro eval` shows whether its answers changed
+qwen3-embedding:0.6b  embedding model; up to date
+my-qwen:latest        not in Ollama's library; a model made here with `ollama create` changes only when it is made again from its base model
+```
+
+Arviro never pulls a model by itself: a newer chat model can answer differently, so measure it first (see [Measuring how well a model works](#measuring-how-well-a-model-works)), and the embeddings of a newer embedding model do not go together with the ones in the index, so run `arviro index --full` after pulling one. The question goes to Ollama's registry and names each model that the Ollama of the embeddings and of the chat has installed, as `ollama pull` would; a model from another server (`hf.co/...`) and a model that runs in Ollama's cloud are not asked about. `library.ollamaRegistry: false` switches it off.
 
 `arviro service install` runs the update every Sunday at 04:00 (see below). Without the service, a cron line on Linux does the same:
 
@@ -346,7 +358,7 @@ npm test
 
 The tests build a small library in a temporary folder and use stand-ins for Ollama, kiwix-serve, osmium and pdftotext, so none of those need to be installed.
 
-Layout: `bin/arviro.js` is the command line; `src/arviro.js` ties the sources together; `src/documents.js`, `src/kiwix.js` and `src/osm.js` search; `src/reader.js` reads files; `src/indexer.js` builds the index; `src/library.js` downloads and checks library content; `src/mcp.js` and `src/http.js` expose it over MCP; `src/admin.js`, `src/setup.js`, `src/catalogue.js`, `src/configfile.js`, `src/chat.js` and `src/ui/` are the admin page; `src/tools.js` fetches kiwix-tools and `src/service.js` installs the service; `src/citations.js` is the chat's source check and `src/answers.js` recognises a "not found" answer; `src/conversations.js` saves the conversations of `chat.remember`; `src/eval.js` is `arviro eval`; `install.sh` and `install.ps1` are the installers.
+Layout: `bin/arviro.js` is the command line; `src/arviro.js` ties the sources together; `src/documents.js`, `src/kiwix.js` and `src/osm.js` search; `src/reader.js` reads files; `src/indexer.js` builds the index; `src/library.js` downloads and checks library content; `src/models.js` asks whether Ollama has newer versions of the models; `src/mcp.js` and `src/http.js` expose it over MCP; `src/admin.js`, `src/setup.js`, `src/catalogue.js`, `src/configfile.js`, `src/chat.js` and `src/ui/` are the admin page; `src/tools.js` fetches kiwix-tools and `src/service.js` installs the service; `src/citations.js` is the chat's source check and `src/answers.js` recognises a "not found" answer; `src/conversations.js` saves the conversations of `chat.remember`; `src/eval.js` is `arviro eval`; `install.sh` and `install.ps1` are the installers.
 
 ## Not there yet
 

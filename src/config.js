@@ -316,6 +316,7 @@ function libraryConfig(input, { zimDir, regions, dataDir, sources }) {
     geofabrikIndex: String(input.geofabrikIndex || "https://download.geofabrik.de/index-v1-nogeom.json"),
     indexAfterUpdate: input.indexAfterUpdate !== false,
     keepOldEditions: input.keepOldEditions === true,
+    ollamaRegistry: input.ollamaRegistry === false ? null : httpUrl(input.ollamaRegistry ?? "https://registry.ollama.ai", "library.ollamaRegistry").href.replace(/\/+$/, ""),
     stateFile: path.join(dataDir, "library.json"),
   };
 }

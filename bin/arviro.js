@@ -13,6 +13,7 @@ import { startHttpServer } from "../src/http.js";
 import { buildIndex } from "../src/indexer.js";
 import { createLibrary, formatLibraryRows, formatUpdate, formatVerify } from "../src/library.js";
 import { createMcpServer } from "../src/mcp.js";
+import { checkModels, formatModels } from "../src/models.js";
 import { installService, openInBrowser, serviceStatus, stableNodePath, uninstallService } from "../src/service.js";
 import { adviceFor, checkEnvironment, hasModel, HELPER_TOOLS, isEmbeddingModel, ollamaModels, pullModel, recommendChatModel } from "../src/setup.js";
 import { ServiceError, UserInputError } from "../src/text.js";
@@ -37,7 +38,8 @@ Usage: arviro <command> [options]
   service status             show whether the service is installed
   eval <questions.json>      ask a list of questions to chat models and measure the answers  [--model a,b] [--runs <n>] [--save <folder>]
   library status             show the ZIM files and map extracts in the library and how old they are
-  library check [name...]    ask the download servers whether newer editions exist
+  library check [name...]    ask the download servers whether newer editions exist, and Ollama's library
+                             whether it has newer versions of the models in Ollama
   library update [name...]   download new or newer editions, check their checksums and update the index
                              [--force: download again] [--no-index: skip the index run]
   library verify [name...]   check the checksums of the files in the library
@@ -238,6 +240,12 @@ async function evaluate(config, rest, options) {
   return 0;
 }
 
+/** Says whether Ollama's library has a newer version of the models in Ollama. Nothing is pulled. */
+async function reportModels(config) {
+  const text = formatModels(await checkModels(config));
+  if (text) print(`\n${text}`);
+}
+
 /** Library management: `arviro library <status|check|update|verify> [name...]`. Returns the exit code. */
 async function library(config, rest, options) {
   const [action = "status", ...names] = rest;
@@ -246,6 +254,7 @@ async function library(config, rest, options) {
   if (action === "check") {
     const rows = await manager.check(names);
     print(formatLibraryRows(rows));
+    if (!names.length) await reportModels(config);
     return rows.some((row) => row.verdict === "error") ? 1 : 0;
   }
   if (action === "verify") {
@@ -261,6 +270,7 @@ async function library(config, rest, options) {
       print(await buildIndex(config, createEmbedder(config.embedding), { log }));
       if (summary.items.some((row) => row.action === "downloaded" && row.kind === "zim")) log("note: restart `arviro serve` so that it serves the new ZIM edition");
     }
+    if (!names.length) await reportModels(config);
     return summary.failed ? 1 : 0;
   }
   throw new UserInputError(`Unknown library command "${action}". Use: library status, check, update or verify.`);

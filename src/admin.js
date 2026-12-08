@@ -13,6 +13,7 @@ import { addFileDownload, addMapDownload, addZimDownload, homeRelative, readRawC
 import { createEmbedder } from "./embeddings.js";
 import { buildIndex } from "./indexer.js";
 import { createLibrary, formatBytes } from "./library.js";
+import { checkModels, describeModel } from "./models.js";
 import { checkEnvironment, hasModel, pullModel, recommendChatModel } from "./setup.js";
 import { UserInputError } from "./text.js";
 import { installKiwixTools, KIWIX_TOOLS_URL } from "./tools.js";
@@ -136,6 +137,10 @@ export function createAdmin({ getArviro, replace, guard, version, log = () => {}
   function startJob({ job, names = [], force = false }) {
     const current = config();
     const nameList = Array.isArray(names) ? names.map(String).slice(0, 50) : [];
+    // Whether Ollama's library has newer versions of the models in Ollama: lines in the job log, nothing is pulled.
+    const modelLines = async (line) => {
+      for (const row of await checkModels(current, { fetchImpl })) line(row.name ? `model ${row.name}: ${describeModel(row)}` : describeModel(row));
+    };
     if (job === "index") {
       return jobs.start("index", async (line) => {
         const summary = await buildIndex(current, createEmbedder(current.embedding), { log: line });
@@ -150,6 +155,7 @@ export function createAdmin({ getArviro, replace, guard, version, log = () => {}
           const remote = row.remote ? `${row.remote.file}${row.remote.bytes ? ` (${formatBytes(row.remote.bytes)})` : ""}` : "";
           line(`${row.id}: ${row.verdict === "newer" ? `newer edition ${remote}` : row.verdict === "missing" ? `available: ${remote}` : row.verdict === "error" ? `error: ${row.error}` : row.verdict}`);
         }
+        if (!nameList.length) await modelLines(line);
         return rows;
       });
     }
@@ -163,6 +169,7 @@ export function createAdmin({ getArviro, replace, guard, version, log = () => {}
           summary.index = await buildIndex(current, createEmbedder(current.embedding), { log: line });
           line(`index updated: ${summary.index.documents.indexed} documents indexed, ${summary.index.maps.filter((map) => map.indexed).map((map) => `map ${map.region} ${map.objects} objects`).join(", ") || "maps unchanged"}`);
         }
+        if (!nameList.length) await modelLines(line);
         if (summary.downloaded) reload();
         return summary;
       });
