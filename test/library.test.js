@@ -399,6 +399,37 @@ test("a download whose checksum does not match is discarded", async () => {
   assert.ok(!fs.existsSync(path.join(fixture.root, "maps/test.osm.pbf.part")));
 }, { timeout: 60_000 });
 
+test("a download that would leave too little free space is not started", async () => {
+  const downloads = [{ map: "test", url: `${remote.url}/europe/testland-latest.osm.pbf` }];
+  const target = path.join(fixture.root, "maps/test.osm.pbf");
+  const before = fs.readFileSync(target);
+  const asked = [];
+  const disk = (free) => ({ ...quiet, freeBytes: (directory) => { asked.push(directory); return free; } });
+  // 6 GB free and 5 GB to stay free: a download of a few bytes fits, on the disk of the file it writes.
+  const fits = await createLibrary(makeConfig({ downloads }), disk(6 * 1024 ** 3)).update([], { force: true });
+  assert.equal(fits.items[0].action, "downloaded");
+  assert.equal(asked[0], path.dirname(target));
+  // 4 GB free: nothing is fetched, the old file stays, and the message names the setting.
+  fs.writeFileSync(target, before);
+  const full = await createLibrary(makeConfig({ downloads }), disk(4 * 1024 ** 3)).update([], { force: true });
+  assert.equal(full.items[0].action, "failed");
+  assert.match(full.items[0].error, /not enough free space: .*4\.0 GB is free, and 5\.0 GB stays free \(library\.minFreeGb\)/);
+  assert.ok(before.equals(fs.readFileSync(target)));
+  assert.ok(!fs.existsSync(`${target}.part`));
+  // A smaller reserve lets it through; 0 does not look at the disk at all; a system that does not say is not an obstacle.
+  const smaller = await createLibrary(makeConfig({ downloads, minFreeGb: 1 }), disk(4 * 1024 ** 3)).update([], { force: true });
+  assert.equal(smaller.items[0].action, "downloaded");
+  asked.length = 0;
+  const off = await createLibrary(makeConfig({ downloads, minFreeGb: 0 }), disk(0)).update([], { force: true });
+  assert.equal(off.items[0].action, "downloaded");
+  assert.equal(asked.length, 0);
+  const unknown = await createLibrary(makeConfig({ downloads }), disk(null)).update([], { force: true });
+  assert.equal(unknown.items[0].action, "downloaded");
+  assert.equal(makeConfig({ downloads }).library.minFreeGb, 5);
+  assert.throws(() => makeConfig({ downloads, minFreeGb: -1 }), /library\.minFreeGb must be a number of gigabytes/);
+  fs.writeFileSync(target, before);
+}, { timeout: 60_000 });
+
 test("a ZIM without a published checksum is refused unless checksum is off", async () => {
   // The server stops serving the .meta4 file of the book, and there is no .sha256 file either.
   const config = makeConfig({ downloads: [{ zim: "wikipedia_nl_all_nopic" }], kiwixCatalog: `${remote.url}/catalog/v2`, keepOldEditions: true });

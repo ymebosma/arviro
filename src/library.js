@@ -14,6 +14,7 @@ const MAX_SMALL_RESPONSE = 4 * 1024 * 1024;
 const SMALL_TIMEOUT_MS = 30_000;
 const STALL_MS = 60_000;
 const ATTEMPTS = 3;
+const GIGABYTE = 1024 ** 3;
 const RETRY_DELAY_MS = 2000;
 const ACQUISITION_REL = "http://opds-spec.org/acquisition/open-access";
 const ALGORITHMS = { md5: "md5", sha1: "sha1", "sha-1": "sha1", sha256: "sha256", "sha-256": "sha256" };
@@ -25,9 +26,9 @@ class ChecksumError extends Error {}
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-/** The edition date in a ZIM name ("2026-04" in "wikipedia_nl_all_nopic_2026-04"), or null. */
+/** The edition date in a ZIM name ("2026-04" in "wikipedia_nl_all_nopic_2026-04", also with a letter behind it), or null. */
 export function zimEdition(name) {
-  return String(name).replace(/\.zim$/, "").match(/_(\d{4}-\d{2}(?:-\d{2})?)$/)?.[1] || null;
+  return String(name).replace(/\.zim$/, "").match(/_(\d{4}-\d{2}(?:-\d{2})?)[a-z]?$/)?.[1] || null;
 }
 
 /**
@@ -170,7 +171,17 @@ async function hashFile(file, algorithm, hash = crypto.createHash(algorithm)) {
  * @param {object} config  normalized configuration (see config.js)
  * @param {object} [options]  `fetchImpl` and `now` can be replaced in tests
  */
-export function createLibrary(config, { log = () => {}, fetchImpl = fetch, now = () => new Date(), retryDelayMs = RETRY_DELAY_MS } = {}) {
+/** The bytes a user may still write on the disk that holds `directory`, or null when the system does not say. */
+function freeBytesOn(directory) {
+  try {
+    const stats = fs.statfsSync(directory);
+    return Number(stats.bavail) * Number(stats.bsize);
+  } catch {
+    return null;
+  }
+}
+
+export function createLibrary(config, { log = () => {}, fetchImpl = fetch, now = () => new Date(), retryDelayMs = RETRY_DELAY_MS, freeBytes = freeBytesOn } = {}) {
   const settings = config.library;
   const regions = config.sources.maps?.regions || {};
   const keyOf = (item) => `${item.kind}:${item.id}`;
@@ -350,6 +361,18 @@ export function createLibrary(config, { log = () => {}, fetchImpl = fetch, now =
     // The new file gets the permissions of the file it replaces or follows; a first download is private to the owner.
     let mode = 0o600;
     try { mode = fs.statSync(modeLike).mode & 0o777; } catch {}
+    // A disk that fills up breaks more than this download: stop before it starts. What a `.part` file already
+    // holds does not have to be fetched again; the edition that is replaced stays until the new one is complete.
+    const reserve = settings.minFreeGb * GIGABYTE;
+    const free = reserve > 0 ? freeBytes(path.dirname(target)) : null;
+    if (free !== null) {
+      let have = 0;
+      if (resume) { try { have = fs.statSync(part).size; } catch {} }
+      const needed = Math.max(0, (bytes || 0) - have);
+      if (free - needed < reserve) {
+        throw new Error(`not enough free space: ${bytes ? `the download needs ${formatBytes(needed)}, ` : ""}${formatBytes(free)} is free, and ${formatBytes(reserve)} stays free (library.minFreeGb)`);
+      }
+    }
     let lastError = null;
     let mismatches = 0;
     for (const url of urls) {

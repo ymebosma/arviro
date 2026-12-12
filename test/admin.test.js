@@ -376,7 +376,13 @@ test("the catalogue offers curated entries and search results", async () => {
   assert.ok(curatedOnly.body.curated.every((item) => item.kind === "zim" && item.language === "eng"), "English to start with");
   assert.deepEqual(curatedOnly.body.results, [], "without a search only the curated choices are shown");
   const dutch = await api("catalogue?kind=zim&lang=nld");
-  assert.ok(dutch.body.curated.length > 0 && dutch.body.curated.every((item) => item.language === "nld"));
+  assert.ok(dutch.body.curated.length > 0 && dutch.body.curated.every((item) => item.language === "nld" || item.practical));
+  // Practical know-how exists mostly in English: it is offered next to the Dutch books, where there is no Dutch edition.
+  const names = dutch.body.curated.map((item) => item.name);
+  assert.ok(names.includes("ifixit_nl_all") && !names.includes("ifixit_en_all"), "the Dutch edition, not the English one as well");
+  assert.ok(names.includes("mdwiki_en_all_maxi") && names.includes("nhs.uk_en_medicines"));
+  assert.ok(names.indexOf("wikipedia_nl_all_nopic") < names.indexOf("mdwiki_en_all_maxi"), "the language's own books come first");
+  assert.ok(!names.includes("wikipedia_en_all_nopic"), "an English encyclopedia is not practical know-how");
   assert.deepEqual(dutch.body.results, [], "a language alone does not search the whole catalogue");
   assert.ok((await api("catalogue?kind=map&lang=nld")).body.curated.some((item) => item.id === "nl"));
   assert.ok(!(await api("catalogue?kind=map")).body.curated.some((item) => item.id === "nl"), "the Netherlands is not a default");
@@ -401,8 +407,13 @@ test("the catalogue offers curated entries and search results", async () => {
   assert.deepEqual(parseGeofabrikIndex({ features: [{ properties: { id: "a", urls: { pbf: "u" } } }, { properties: {} }] }), [{ id: "a", name: "a", parent: null, url: "u" }]);
   assert.deepEqual(CURATED_LANGUAGES, ["eng", "nld", "deu", "fra"]);
   assert.ok(curatedFor("map", "nld").some((item) => item.id === "nl"));
+  // Every curated book has a name the download list accepts and gives a source id of its own.
+  const books = CURATED.filter((item) => item.kind === "zim").map((item) => item.name);
+  const curatedConfig = normalizeConfig({ kiwix: { zimDir: path.join(fixture.root, "no-such-zim") }, library: { downloads: books.map((zim) => ({ zim })) } });
+  assert.equal(curatedConfig.library.downloads.length, books.length);
+  assert.equal(new Set(books).size, books.length);
   assert.ok(curatedFor("zim", "xyz").every((item) => item.language === "eng"), "an unknown language gives the English choices");
-  assert.ok(CURATED.every((item) => item.kind === "map" ? /^https:\/\/download\.geofabrik\.de\/.*-latest\.osm\.pbf$/.test(item.url) : /^[a-z]+_[a-z]{2}_/.test(item.name)));
+  assert.ok(CURATED.every((item) => item.kind === "map" ? /^https:\/\/download\.geofabrik\.de\/.*-latest\.osm\.pbf$/.test(item.url) : /^[a-z0-9.-]+_[a-z]{2}(?:_|$)/.test(item.name)));
 });
 
 test("jobs run one at a time: the index, a library check and a library update", async () => {

@@ -23,6 +23,29 @@ test("discoverBooks keeps the newest edition of each series", () => {
   assert.deepEqual(discoverBooks(path.join(fixture.root, "missing")), []);
 });
 
+test("a book named after a website, or with a letter behind its edition date, is a source like any other", () => {
+  const ids = zimSourceIds(["nhs.uk_en_medicines", "irp.fas.org_en_military-medicine", "diy.stackexchange.com_en_all", "cooking.stackexchange.com_en_all", "zimgit-water_en"]);
+  assert.equal(ids.get("nhs.uk_en_medicines").sourceId, "nhs-uk");
+  assert.equal(ids.get("irp.fas.org_en_military-medicine").sourceId, "irp-fas-org");
+  assert.equal(ids.get("diy.stackexchange.com_en_all").sourceId, "diy-stackexchange-com");
+  assert.equal(ids.get("cooking.stackexchange.com_en_all").sourceId, "cooking-stackexchange-com");
+  assert.equal(ids.get("zimgit-water_en").sourceId, "zimgit-water");
+  const zimDir = path.join(fixture.root, "zim-websites");
+  fs.mkdirSync(zimDir, { recursive: true });
+  // Two editions of one month: the second one, with a "b", is the newest of the same series.
+  for (const name of ["nhs.uk_en_medicines_2026-09", "nhs.uk_en_medicines_2026-09b", "ready.gov_en_all_2026-10"]) fs.writeFileSync(path.join(zimDir, `${name}.zim`), "");
+  assert.deepEqual(discoverBooks(zimDir).map((book) => [book.name, book.series, book.sourceId, book.language]), [
+    ["nhs.uk_en_medicines_2026-09b", "nhs.uk_en_medicines", "nhs-uk", "en"],
+    ["ready.gov_en_all_2026-10", "ready.gov_en_all", "ready-gov", "en"],
+  ]);
+  const loaded = normalizeConfig({ kiwix: { zimDir, descriptions: { "nhs-uk": "Medicines" } } });
+  assert.equal(loaded.sources["nhs-uk"].type, "kiwix");
+  assert.equal(loaded.sources["nhs-uk"].description, "Medicines");
+  assert.ok(loaded.sources["ready-gov"]);
+  // The download list takes the name without the edition, letter included.
+  assert.throws(() => normalizeConfig({ kiwix: { zimDir }, library: { downloads: [{ zim: "nhs.uk_en_medicines_2026-09b" }] } }), /without the edition date \("nhs\.uk_en_medicines"\)/);
+});
+
 test("ZIM series that share a first name part get distinct source ids", async () => {
   const ids = zimSourceIds(["wikipedia_nl_all_nopic", "wikipedia_en_medicine_nopic", "wikivoyage_nl_all_maxi", "wikibooks_nl_all_maxi", "wikibooks_en_all_nopic", "wikipedia_nl_all_maxi"]);
   assert.equal(ids.get("wikivoyage_nl_all_maxi").sourceId, "wikivoyage");
