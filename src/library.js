@@ -6,6 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { Readable, Transform, Writable } from "node:stream";
 import { pipeline } from "node:stream/promises";
+import { keepAwake as keepAwakeWithSystem } from "./awake.js";
 import { discoverBooks, zimSeries } from "./config.js";
 import { decodeEntities, UserInputError } from "./text.js";
 
@@ -14,6 +15,7 @@ const MAX_SMALL_RESPONSE = 4 * 1024 * 1024;
 const SMALL_TIMEOUT_MS = 30_000;
 const STALL_MS = 60_000;
 const ATTEMPTS = 3;
+const GIGABYTE = 1024 ** 3;
 const RETRY_DELAY_MS = 2000;
 const ACQUISITION_REL = "http://opds-spec.org/acquisition/open-access";
 const ALGORITHMS = { md5: "md5", sha1: "sha1", "sha-1": "sha1", sha256: "sha256", "sha-256": "sha256" };
@@ -21,13 +23,15 @@ const ALGORITHM_BY_LENGTH = { 32: "md5", 40: "sha1", 64: "sha256" };
 const ZIM_FILE = /^[A-Za-z0-9][A-Za-z0-9._-]*\.zim$/;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-class ChecksumError extends Error {}
+/** A failure that trying again does not change: a wrong checksum, a book that is not in the catalogue. */
+class SettledError extends Error {}
+class ChecksumError extends SettledError {}
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-/** The edition date in a ZIM name ("2026-04" in "wikipedia_nl_all_nopic_2026-04"), or null. */
+/** The edition date in a ZIM name ("2026-04" in "wikipedia_nl_all_nopic_2026-04", also with a letter behind it), or null. */
 export function zimEdition(name) {
-  return String(name).replace(/\.zim$/, "").match(/_(\d{4}-\d{2}(?:-\d{2})?)$/)?.[1] || null;
+  return String(name).replace(/\.zim$/, "").match(/_(\d{4}-\d{2}(?:-\d{2})?)[a-z]?$/)?.[1] || null;
 }
 
 /**
@@ -170,7 +174,17 @@ async function hashFile(file, algorithm, hash = crypto.createHash(algorithm)) {
  * @param {object} config  normalized configuration (see config.js)
  * @param {object} [options]  `fetchImpl` and `now` can be replaced in tests
  */
-export function createLibrary(config, { log = () => {}, fetchImpl = fetch, now = () => new Date(), retryDelayMs = RETRY_DELAY_MS } = {}) {
+/** The bytes a user may still write on the disk that holds `directory`, or null when the system does not say. */
+function freeBytesOn(directory) {
+  try {
+    const stats = fs.statfsSync(directory);
+    return Number(stats.bavail) * Number(stats.bsize);
+  } catch {
+    return null;
+  }
+}
+
+export function createLibrary(config, { log = () => {}, fetchImpl = fetch, now = () => new Date(), retryDelayMs = RETRY_DELAY_MS, freeBytes = freeBytesOn, keepAwake = keepAwakeWithSystem } = {}) {
   const settings = config.library;
   const regions = config.sources.maps?.regions || {};
   const keyOf = (item) => `${item.kind}:${item.id}`;
@@ -272,7 +286,7 @@ export function createLibrary(config, { log = () => {}, fetchImpl = fetch, now =
       const remote = parseCatalog(await fetchSmall(url, "application/atom+xml, application/xml, text/xml"), item.name, url);
       if (remote) return remote;
     }
-    throw new Error(`"${item.name}" is not in the Kiwix catalogue (${settings.kiwixCatalog})`);
+    throw new SettledError(`"${item.name}" is not in the Kiwix catalogue (${settings.kiwixCatalog})`);
   }
 
   /** What the server says about a map extract or a file: size, Last-Modified and ETag, from a HEAD request. */
@@ -350,6 +364,18 @@ export function createLibrary(config, { log = () => {}, fetchImpl = fetch, now =
     // The new file gets the permissions of the file it replaces or follows; a first download is private to the owner.
     let mode = 0o600;
     try { mode = fs.statSync(modeLike).mode & 0o777; } catch {}
+    // A disk that fills up breaks more than this download: stop before it starts. What a `.part` file already
+    // holds does not have to be fetched again; the edition that is replaced stays until the new one is complete.
+    const reserve = settings.minFreeGb * GIGABYTE;
+    const free = reserve > 0 ? freeBytes(path.dirname(target)) : null;
+    if (free !== null) {
+      let have = 0;
+      if (resume) { try { have = fs.statSync(part).size; } catch {} }
+      const needed = Math.max(0, (bytes || 0) - have);
+      if (free - needed < reserve) {
+        throw new Error(`not enough free space: ${bytes ? `the download needs ${formatBytes(needed)}, ` : ""}${formatBytes(free)} is free, and ${formatBytes(reserve)} stays free (library.minFreeGb)`);
+      }
+    }
     let lastError = null;
     let mismatches = 0;
     for (const url of urls) {
@@ -446,7 +472,7 @@ export function createLibrary(config, { log = () => {}, fetchImpl = fetch, now =
       mirrors = meta?.urls || [];
       if (meta?.size) remote.bytes = meta.size;
       if (!expected) expected = await fetchChecksum(`${remote.url}.sha256`, remote.file).catch(() => null);
-      if (!expected) throw new Error(`no checksum is published for ${remote.file}; set "checksum": false for this item to download it without one`);
+      if (!expected) throw new SettledError(`no checksum is published for ${remote.file}; set "checksum": false for this item to download it without one`);
     }
     const target = path.join(config.kiwix.zimDir, remote.file);
     log(`${item.id}: downloading ${remote.file}${remote.bytes ? ` (${formatBytes(remote.bytes)})` : ""}`);
@@ -485,27 +511,50 @@ export function createLibrary(config, { log = () => {}, fetchImpl = fetch, now =
    */
   async function update(names = [], { force = false } = {}) {
     const state = loadState();
-    const items = [];
-    for (const item of select(names)) {
+    let release = null;
+    /** Check one item and download it when needed. Returns its row; `again` says a later try could go better. */
+    const attempt = async (item) => {
+      const failed = (error) => {
+        log(`${item.id}: ${error.message}`);
+        return { id: item.id, kind: item.kind, action: "failed", error: error.message, again: !(error instanceof SettledError) };
+      };
       let checked;
       try {
         checked = await checkItem(item, state);
       } catch (error) {
-        log(`${item.id}: ${error.message}`);
-        items.push({ id: item.id, kind: item.kind, action: "failed", error: error.message });
-        continue;
+        return failed(error);
       }
-      if (!force && checked.verdict === "current") { items.push({ id: item.id, kind: item.kind, action: "current", file: checked.file }); continue; }
-      if (!force && checked.verdict === "unknown") { items.push({ id: item.id, kind: item.kind, action: "unknown", file: checked.file }); continue; }
+      if (!force && checked.verdict === "current") return { id: item.id, kind: item.kind, action: "current", file: checked.file };
+      if (!force && checked.verdict === "unknown") return { id: item.id, kind: item.kind, action: "unknown", file: checked.file };
+      // A laptop that falls asleep halfway stops the download: ask the system to stay awake from the first one on.
+      if (!release) release = settings.keepAwake ? keepAwake() : () => {};
       try {
         const outcome = item.kind === "zim" ? await downloadZim(item, checked.remote, state) : await downloadSingle(item, checked.remote, state);
         saveState(state);
-        items.push({ id: item.id, kind: item.kind, action: "downloaded", ...outcome });
+        return { id: item.id, kind: item.kind, action: "downloaded", ...outcome };
       } catch (error) {
-        log(`${item.id}: ${error.message}`);
-        items.push({ id: item.id, kind: item.kind, action: "failed", error: error.message });
+        return failed(error);
       }
+    };
+    const selected = select(names);
+    const rows = new Map();
+    try {
+      for (const item of selected) rows.set(item, await attempt(item));
+      // One more round at the end for what failed: a server that was down for a moment, a connection that dropped.
+      // A download continues from its `.part` file. A failure that is settled is not tried again.
+      const again = selected.filter((item) => rows.get(item).action === "failed" && rows.get(item).again);
+      if (again.length) {
+        log(`${again.length} failed; trying ${again.length === 1 ? "it" : "them"} once more`);
+        await sleep(retryDelayMs * ATTEMPTS);
+        for (const item of again) rows.set(item, { ...(await attempt(item)), secondTry: true });
+      }
+    } finally {
+      release?.();
     }
+    const items = selected.map((item) => {
+      const { again, ...row } = rows.get(item);
+      return row;
+    });
     return { items, downloaded: items.filter((row) => row.action === "downloaded").length, failed: items.filter((row) => row.action === "failed").length };
   }
 
@@ -571,10 +620,10 @@ export function formatUpdate(summary) {
   if (!summary.items.length) return "Nothing to update: library.downloads is empty.";
   const width = Math.max(...summary.items.map((row) => row.id.length)) + 2;
   const lines = summary.items.map((row) => {
-    if (row.action === "downloaded") return `${pad(row.id, width)}downloaded ${row.file} (${formatBytes(row.bytes)})${row.removed?.length ? `; removed ${row.removed.join(", ")}` : ""}`;
+    if (row.action === "downloaded") return `${pad(row.id, width)}downloaded ${row.file} (${formatBytes(row.bytes)})${row.removed?.length ? `; removed ${row.removed.join(", ")}` : ""}${row.secondTry ? "; at the second try" : ""}`;
     if (row.action === "current") return `${pad(row.id, width)}up to date (${row.file})`;
     if (row.action === "unknown") return `${pad(row.id, width)}cannot tell whether a newer version exists; use --force`;
-    return `${pad(row.id, width)}FAILED: ${row.error}`;
+    return `${pad(row.id, width)}FAILED${row.secondTry ? " twice" : ""}: ${row.error}`;
   });
   lines.push("", `${summary.downloaded} downloaded, ${summary.failed} failed.`);
   return lines.join("\n");

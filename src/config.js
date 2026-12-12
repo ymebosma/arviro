@@ -139,9 +139,27 @@ function linkNestedSources(documentSources) {
   }
 }
 
-/** The series of a ZIM name: "wikipedia_nl_all_nopic_2026-04" belongs to "wikipedia_nl_all_nopic". */
+/**
+ * The series of a ZIM name: "wikipedia_nl_all_nopic_2026-04" belongs to "wikipedia_nl_all_nopic".
+ * A second edition in one month has a letter behind its date ("nhs.uk_en_medicines_2026-09b").
+ */
 export function zimSeries(name) {
-  return String(name).replace(/\.zim$/, "").replace(/_\d{4}-\d{2}(?:-\d{2})?$/, "");
+  return String(name).replace(/\.zim$/, "").replace(/_\d{4}-\d{2}(?:-\d{2})?[a-z]?$/, "");
+}
+
+/**
+ * A source id from a part of a ZIM name. Books of a website are named after its address ("nhs.uk",
+ * "diy.stackexchange.com"); a source id has no dots, so those become "nhs-uk" and "diy-stackexchange-com".
+ */
+function zimSourceId(text) {
+  let id = "";
+  for (const character of String(text).toLowerCase()) {
+    const plain = (character >= "a" && character <= "z") || (character >= "0" && character <= "9") || character === "_" || character === "-";
+    if (plain) id += character;
+    else if (id && !id.endsWith("-")) id += "-";
+  }
+  while (id.endsWith("-")) id = id.slice(0, -1);
+  return id.slice(0, 31);
 }
 
 /** The language of a ZIM series by its name ("nl" in "wikipedia_nl_all_nopic"), or null when the name does not say. */
@@ -160,17 +178,17 @@ export function zimSourceIds(seriesList) {
   const bySeries = new Map();
   const groups = new Map();
   for (const series of seriesList) {
-    const first = series.split("_")[0].toLowerCase();
+    const first = zimSourceId(series.split("_")[0]);
     if (!groups.has(first)) groups.set(first, []);
     groups.get(first).push(series);
   }
   for (const [first, group] of groups) {
     if (group.length === 1) { bySeries.set(group[0], { sourceId: first, reason: null }); continue; }
-    const shorter = (series) => series.replace(/_[^_]+$/, "").toLowerCase();
+    const shorter = (series) => zimSourceId(series.replace(/_[^_]+$/, ""));
     const counts = new Map();
     for (const series of group) counts.set(shorter(series), (counts.get(shorter(series)) || 0) + 1);
     for (const series of group) {
-      const candidate = counts.get(shorter(series)) === 1 ? shorter(series) : series.toLowerCase();
+      const candidate = counts.get(shorter(series)) === 1 ? shorter(series) : zimSourceId(series);
       const others = group.filter((other) => other !== series);
       bySeries.set(series, { sourceId: candidate, reason: `${others.join(" and ")} also start${others.length === 1 ? "s" : ""} with "${first}"` });
     }
@@ -251,6 +269,12 @@ export function expandFileEntry(entry, label = "The file entry") {
   return rangeNumbers(entry, label).map((number) => ({ relative: relative.replaceAll("{n}", number), url: httpUrl(rawUrl.replaceAll("{n}", number), `${label}.url`).href, number }));
 }
 
+function freeSpaceSetting(value) {
+  const amount = Number(value ?? 5);
+  if (!Number.isFinite(amount) || amount < 0) throw new ConfigError("library.minFreeGb must be a number of gigabytes, or 0 for no check.");
+  return amount;
+}
+
 /**
  * The download list of the library manager (`arviro library`).
  * A ZIM entry names a book in the Kiwix catalogue; a map entry names a region of `maps.regions` and the URL of its extract;
@@ -316,6 +340,10 @@ function libraryConfig(input, { zimDir, regions, dataDir, sources }) {
     geofabrikIndex: String(input.geofabrikIndex || "https://download.geofabrik.de/index-v1-nogeom.json"),
     indexAfterUpdate: input.indexAfterUpdate !== false,
     keepOldEditions: input.keepOldEditions === true,
+    // Ask the system not to go to sleep while downloads run (macOS, and Linux with systemd).
+    keepAwake: input.keepAwake !== false,
+    // A download that would leave less than this free on its disk is not started; 0 switches the check off.
+    minFreeGb: freeSpaceSetting(input.minFreeGb),
     ollamaRegistry: input.ollamaRegistry === false ? null : httpUrl(input.ollamaRegistry ?? "https://registry.ollama.ai", "library.ollamaRegistry").href.replace(/\/+$/, ""),
     stateFile: path.join(dataDir, "library.json"),
   };

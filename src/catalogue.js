@@ -10,20 +10,41 @@ const USER_AGENT = "arviro-admin (https://github.com/ymebosma/arviro)";
 /**
  * A starting point for people who do not know the catalogues yet, per language (ISO 639-3, as the Kiwix
  * catalogue uses). Nothing here is downloaded by itself; the owner chooses on the admin page.
+ * `practical` marks know-how for when there is no internet (repair, medicine, water, food, power). Most of it
+ * exists in English only, so those entries are also offered next to another language's own.
  */
 export const CURATED = Object.freeze([
   { kind: "zim", language: "eng", name: "wikipedia_en_all_mini", title: "Wikipedia, English, introductions only", note: "The first part of every article; the smallest edition." },
   { kind: "zim", language: "eng", name: "wikipedia_en_all_nopic", title: "Wikipedia, English, without pictures", note: "Every article in full; tens of gigabytes." },
   { kind: "zim", language: "eng", name: "wikipedia_en_medicine_maxi", title: "WikiMed, English", note: "The medical articles of Wikipedia." },
   { kind: "zim", language: "eng", name: "wikivoyage_en_all_maxi", title: "Wikivoyage, English", note: "Travel guides." },
+  { kind: "zim", language: "eng", practical: true, name: "ifixit_en_all", title: "iFixit, English", note: "Repair guides for phones, computers, appliances and vehicles." },
+  { kind: "zim", language: "eng", practical: true, name: "mdwiki_en_all_maxi", title: "MDWiki, English", note: "A medical encyclopedia, checked by clinicians." },
+  { kind: "zim", language: "eng", practical: true, name: "nhs.uk_en_medicines", title: "NHS Medicines A to Z", note: "What a medicine is for, how to take it and its side effects. Small." },
+  { kind: "zim", language: "eng", practical: true, name: "irp.fas.org_en_military-medicine", title: "Military Medicine", note: "Field manuals on first aid and care far from a hospital. Small." },
+  { kind: "zim", language: "eng", practical: true, name: "ready.gov_en_all", title: "Ready.gov", note: "Preparing for and getting through emergencies (United States)." },
+  { kind: "zim", language: "eng", practical: true, name: "zimgit-post-disaster_en", title: "Post Disaster Resource Library", note: "Shelter, water, sanitation and health after a disaster." },
+  { kind: "zim", language: "eng", practical: true, name: "zimgit-water_en", title: "Water Treatment Library", note: "Making water safe to drink. Small." },
+  { kind: "zim", language: "eng", practical: true, name: "appropedia_en_all_maxi", title: "Appropedia", note: "Appropriate technology: building, growing food, water and energy with simple means." },
+  { kind: "zim", language: "eng", practical: true, name: "energypedia_en_all_nopic", title: "Energypedia", note: "Solar power, cooking energy and electricity off the grid." },
+  { kind: "zim", language: "eng", practical: true, name: "wikibooks_en_all_nopic", title: "Wikibooks, English", note: "Textbooks and manuals, a cookbook among them." },
+  { kind: "zim", language: "eng", practical: true, name: "diy.stackexchange.com_en_all", title: "Home Improvement Q&A", note: "Questions and answers on repairs around the house: wiring, plumbing, heating." },
+  { kind: "zim", language: "eng", practical: true, name: "gardening.stackexchange.com_en_all", title: "Gardening Q&A", note: "Questions and answers on growing vegetables, fruit and other plants." },
+  { kind: "zim", language: "eng", practical: true, name: "cooking.stackexchange.com_en_all", title: "Cooking Q&A", note: "Questions and answers on cooking and keeping food." },
+  { kind: "zim", language: "eng", practical: true, name: "mechanics.stackexchange.com_en_all", title: "Motor Vehicle Mechanics Q&A", note: "Questions and answers on maintaining and repairing cars and motorcycles." },
+  { kind: "zim", language: "eng", practical: true, name: "outdoors.stackexchange.com_en_all", title: "The Great Outdoors Q&A", note: "Questions and answers on camping, hiking and getting by outdoors." },
   { kind: "zim", language: "nld", name: "wikipedia_nl_all_nopic", title: "Wikipedia, Dutch, without pictures", note: "General knowledge, people, places. The smallest complete edition." },
   { kind: "zim", language: "nld", name: "wikipedia_nl_all_maxi", title: "Wikipedia, Dutch, with pictures", note: "The same articles, with images; much larger." },
   { kind: "zim", language: "nld", name: "wikivoyage_nl_all_maxi", title: "Wikivoyage, Dutch", note: "Travel guides." },
   { kind: "zim", language: "nld", name: "wiktionary_nl_all_maxi", title: "Wiktionary, Dutch", note: "Dictionary." },
+  { kind: "zim", language: "nld", practical: true, name: "ifixit_nl_all", title: "iFixit, Dutch", note: "Repair guides for phones, computers, appliances and vehicles." },
+  { kind: "zim", language: "nld", practical: true, name: "wikibooks_nl_all_maxi", title: "Wikibooks, Dutch", note: "Textbooks and manuals, a cookbook among them." },
   { kind: "zim", language: "deu", name: "wikipedia_de_all_nopic", title: "Wikipedia, German, without pictures", note: "General knowledge, people, places." },
   { kind: "zim", language: "deu", name: "wikivoyage_de_all_maxi", title: "Wikivoyage, German", note: "Travel guides." },
+  { kind: "zim", language: "deu", practical: true, name: "ifixit_de_all", title: "iFixit, German", note: "Repair guides for phones, computers, appliances and vehicles." },
   { kind: "zim", language: "fra", name: "wikipedia_fr_all_nopic", title: "Wikipedia, French, without pictures", note: "General knowledge, people, places." },
   { kind: "zim", language: "fra", name: "wikivoyage_fr_all_maxi", title: "Wikivoyage, French", note: "Travel guides." },
+  { kind: "zim", language: "fra", practical: true, name: "ifixit_fr_all", title: "iFixit, French", note: "Repair guides for phones, computers, appliances and vehicles." },
   { kind: "map", language: "eng", id: "gb", title: "Great Britain", url: "https://download.geofabrik.de/europe/great-britain-latest.osm.pbf" },
   { kind: "map", language: "eng", id: "ie", title: "Ireland and Northern Ireland", url: "https://download.geofabrik.de/europe/ireland-and-northern-ireland-latest.osm.pbf" },
   { kind: "map", language: "nld", id: "nl", title: "Netherlands", url: "https://download.geofabrik.de/europe/netherlands-latest.osm.pbf" },
@@ -38,10 +59,17 @@ export const CURATED = Object.freeze([
 
 export const CURATED_LANGUAGES = Object.freeze([...new Set(CURATED.map((item) => item.language))]);
 
-/** The curated choices of one kind for a language; an unknown or empty language gives the English ones. */
+/**
+ * The curated choices of one kind for a language; an unknown or empty language gives the English ones.
+ * Another language also gets the English practical books it has no edition of its own for.
+ */
 export function curatedFor(kind, language = "") {
   const chosen = CURATED_LANGUAGES.includes(language) ? language : "eng";
-  return CURATED.filter((item) => item.kind === kind && item.language === chosen);
+  const own = CURATED.filter((item) => item.kind === kind && item.language === chosen);
+  if (chosen === "eng" || kind !== "zim") return own;
+  const site = (item) => item.name.split("_")[0];
+  const have = new Set(own.map(site));
+  return [...own, ...CURATED.filter((item) => item.kind === "zim" && item.language === "eng" && item.practical && !have.has(site(item)))];
 }
 
 const text = (xml, name) => decodeEntities(xmlElements(xml, name)[0]?.body ?? "").trim() || null;
@@ -62,7 +90,7 @@ export function parseCatalogueFeed(xml, base = "https://library.kiwix.org/") {
       language: text(entry.body, "language"),
       flavour: text(entry.body, "flavour"),
       bytes: acquisition.bytes,
-      edition: acquisition.file.match(/_(\d{4}-\d{2}(?:-\d{2})?)\.zim$/)?.[1] || null,
+      edition: acquisition.file.match(/_(\d{4}-\d{2}(?:-\d{2})?)[a-z]?\.zim$/)?.[1] || null,
     };
   }).filter(Boolean);
 }

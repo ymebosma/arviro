@@ -151,6 +151,7 @@ export function startFakeDownloads() {
     ZIM_BYTES,
     map: { bytes: Buffer.from("map extract, version one"), modified: "Wed, 01 Apr 2026 06:00:00 GMT" },
     canonicalFails: false,
+    mapFailures: 0,
     ignoreRange: false,
     meta4Missing: false,
     // Documents a website publishes, for "file" downloads: path -> { bytes, modified, etag }.
@@ -251,6 +252,8 @@ ${entry("nopic", NEW_WIKIPEDIA, ZIM_BYTES.length)}
       if (url.pathname === `/zim/wikipedia/${NEW_WIKIPEDIA}.zim.meta4`) return remote.meta4Missing ? text(404, "gone") : text(200, remote.meta4(remote.url), "application/metalink4+xml");
       if (url.pathname === `/zim/wikipedia/${NEW_WIKIPEDIA}.zim`) return remote.canonicalFails ? text(503, "busy") : sendBytes(req, res, ZIM_BYTES);
       if (url.pathname === `/mirror/${NEW_WIKIPEDIA}.zim`) return sendBytes(req, res, ZIM_BYTES);
+      // `mapFailures`: this many requests for the map extract are answered as by a server that is down for a moment.
+      if (url.pathname === "/europe/testland-latest.osm.pbf" && remote.mapFailures > 0) { remote.mapFailures -= 1; return text(503, "busy"); }
       if (url.pathname === "/europe/testland-latest.osm.pbf") return sendBytes(req, res, remote.map.bytes, { "last-modified": remote.map.modified });
       if (url.pathname === "/europe/testland-latest.osm.pbf.md5") return text(200, `${hash("md5", remote.map.bytes)}  testland-latest.osm.pbf\n`);
       const doc = remote.docs[url.pathname];
