@@ -6,6 +6,7 @@ import path from "node:path";
 import test, { after, before } from "node:test";
 import { fileURLToPath } from "node:url";
 import { ConfigError, normalizeConfig } from "../src/config.js";
+import { keepAwake } from "../src/awake.js";
 import { createLibrary, formatAge, formatBytes, formatSizes, formatLibraryRows, formatUpdate, formatVerify, parseCatalog, parseChecksumFile, parseMeta4, xmlElements, zimEdition } from "../src/library.js";
 import { fixtureConfig, makeFixture, startFakeDownloads, WIKIPEDIA_BOOK, WIKIVOYAGE_BOOK } from "./helpers.js";
 
@@ -22,7 +23,8 @@ after(async () => {
   fixture.cleanup();
 });
 
-const quiet = { log: () => {}, retryDelayMs: 10 };
+// No test asks the system to stay awake, except the one that checks when it is asked.
+const quiet = { log: () => {}, retryDelayMs: 10, keepAwake: () => () => {} };
 const rawLibrary = () => ({
   downloads: [
     { zim: "wikipedia_nl_all_nopic" },
@@ -430,6 +432,83 @@ test("a download that would leave too little free space is not started", async (
   fs.writeFileSync(target, before);
 }, { timeout: 60_000 });
 
+test("what failed is tried once more at the end, unless trying again cannot change it", async () => {
+  const downloads = [{ map: "test", url: `${remote.url}/europe/testland-latest.osm.pbf` }];
+  const target = path.join(fixture.root, "maps/test.osm.pbf");
+  const before = fs.readFileSync(target);
+  const logged = [];
+  const options = { ...quiet, log: (line) => logged.push(line) };
+  try {
+    // The server is down for the check of the first round (a HEAD and the GET that replaces it) and back for the second.
+    remote.mapFailures = 2;
+    const summary = await createLibrary(makeConfig({ downloads }), options).update([], { force: true });
+    assert.equal(summary.items[0].action, "downloaded");
+    assert.equal(summary.items[0].secondTry, true);
+    assert.equal(summary.items[0].again, undefined, "a note for the manager itself, not for the result");
+    assert.deepEqual([summary.downloaded, summary.failed], [1, 0]);
+    assert.ok(logged.includes("1 failed; trying it once more"), logged.join("\n"));
+    assert.match(formatUpdate(summary), /downloaded test\.osm\.pbf \([^)]*\); at the second try/);
+    // Down all the time: it fails twice, and the result says so.
+    remote.mapFailures = 1000;
+    const down = await createLibrary(makeConfig({ downloads }), options).update([], { force: true });
+    assert.equal(down.items[0].action, "failed");
+    assert.match(formatUpdate(down), /FAILED twice: .* answered 503/);
+    remote.mapFailures = 0;
+    // A wrong checksum is not a matter of trying again: the file would be fetched and discarded once more.
+    logged.length = 0;
+    const wrong = await createLibrary(makeConfig({ downloads: [{ ...downloads[0], checksum: `${remote.url}/zim/wikipedia/${NEW_WIKIPEDIA}.zim.meta4` }] }), options).update([], { force: true });
+    assert.equal(wrong.items[0].action, "failed");
+    assert.equal(wrong.items[0].secondTry, undefined);
+    assert.ok(!logged.some((line) => line.includes("once more")));
+  } finally {
+    remote.mapFailures = 0;
+    fs.writeFileSync(target, before);
+  }
+}, { timeout: 60_000 });
+
+test("the system is asked to stay awake while something is downloaded, and only then", async () => {
+  const downloads = [{ map: "test", url: `${remote.url}/europe/testland-latest.osm.pbf` }];
+  const target = path.join(fixture.root, "maps/test.osm.pbf");
+  const before = fs.readFileSync(target);
+  const calls = { asked: 0, released: 0 };
+  const options = { ...quiet, keepAwake: () => { calls.asked += 1; return () => { calls.released += 1; }; } };
+  try {
+    const summary = await createLibrary(makeConfig({ downloads }), options).update([], { force: true });
+    assert.equal(summary.items[0].action, "downloaded");
+    assert.deepEqual(calls, { asked: 1, released: 1 });
+    // Nothing to download: nothing is asked of the system.
+    const current = await createLibrary(makeConfig({ downloads }), options).update();
+    assert.equal(current.items[0].action, "current");
+    assert.deepEqual(calls, { asked: 1, released: 1 });
+    // Released also when the download fails, and never asked with library.keepAwake off.
+    remote.mapFailures = 1000;
+    await createLibrary(makeConfig({ downloads }), options).update([], { force: true });
+    remote.mapFailures = 0;
+    assert.equal(calls.asked, calls.released);
+    const asked = calls.asked;
+    await createLibrary(makeConfig({ downloads, keepAwake: false }), options).update([], { force: true });
+    assert.equal(calls.asked, asked);
+    assert.equal(makeConfig({ downloads }).library.keepAwake, true);
+  } finally {
+    remote.mapFailures = 0;
+    fs.writeFileSync(target, before);
+  }
+  // The command is the system's own, tied to this process; where there is none, or it fails, nothing happens.
+  const spawned = [];
+  const child = { on: () => {}, unref: () => { child.unreffed = true; }, kill: () => { child.killed = true; } };
+  const spawnImpl = (command, args, spawnOptions) => { spawned.push([command, args, spawnOptions]); return child; };
+  const release = keepAwake({ platform: "darwin", pid: 4242, spawnImpl });
+  assert.deepEqual(spawned[0], ["caffeinate", ["-i", "-w", "4242"], { stdio: "ignore" }]);
+  assert.equal(child.unreffed, true);
+  release();
+  assert.equal(child.killed, true);
+  keepAwake({ platform: "linux", pid: 4242, spawnImpl })();
+  assert.deepEqual(spawned[1].slice(0, 2), ["systemd-inhibit", ["--what=idle:sleep", "--who=arviro", "--why=library download", "tail", "--pid=4242", "-f", "/dev/null"]]);
+  keepAwake({ platform: "win32", pid: 4242, spawnImpl })();
+  assert.equal(spawned.length, 2);
+  assert.doesNotThrow(() => keepAwake({ platform: "darwin", spawnImpl: () => { throw new Error("spawn failed"); } })());
+}, { timeout: 60_000 });
+
 test("a ZIM without a published checksum is refused unless checksum is off", async () => {
   // The server stops serving the .meta4 file of the book, and there is no .sha256 file either.
   const config = makeConfig({ downloads: [{ zim: "wikipedia_nl_all_nopic" }], kiwixCatalog: `${remote.url}/catalog/v2`, keepOldEditions: true });
@@ -456,7 +535,7 @@ test("the command line runs library status and update, and the index afterwards"
     maps: { regions: { test: path.join(fixture.root, "maps/test.osm.pbf") } },
     embedding: { provider: "none" },
     tools: { osmium: path.join(fixture.root, "bin/osmium"), pdftotext: false, kiwixServe: false },
-    library: { downloads: [{ map: "test", url: `${remote.url}/europe/testland-latest.osm.pbf` }], kiwixCatalog: `${remote.url}/catalog/v2` },
+    library: { downloads: [{ map: "test", url: `${remote.url}/europe/testland-latest.osm.pbf` }], kiwixCatalog: `${remote.url}/catalog/v2`, keepAwake: false },
   }));
   const run = (...args) => new Promise((resolve) => {
     execFile(process.execPath, [cli, ...args, "--config", configPath], { timeout: 60_000 }, (error, stdout, stderr) => resolve({ code: error?.code ?? 0, stdout, stderr }));

@@ -234,7 +234,7 @@ function writeConfig(extra = {}) {
     embedding: { provider: "none" },
     server: { port: 0 },
     tools: { osmium: path.join(fixture.root, "bin/osmium"), pdftotext: path.join(fixture.root, "bin/pdftotext"), kiwixServe: false },
-    library: { kiwixCatalog: `${remote.url}/catalog/v2`, geofabrikIndex: `${remote.url}/geofabrik/index-v1-nogeom.json`, downloads: [] },
+    library: { kiwixCatalog: `${remote.url}/catalog/v2`, geofabrikIndex: `${remote.url}/geofabrik/index-v1-nogeom.json`, downloads: [], keepAwake: false },
     ...extra,
   }, null, 2));
 }

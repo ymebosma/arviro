@@ -340,6 +340,8 @@ function libraryConfig(input, { zimDir, regions, dataDir, sources }) {
     geofabrikIndex: String(input.geofabrikIndex || "https://download.geofabrik.de/index-v1-nogeom.json"),
     indexAfterUpdate: input.indexAfterUpdate !== false,
     keepOldEditions: input.keepOldEditions === true,
+    // Ask the system not to go to sleep while downloads run (macOS, and Linux with systemd).
+    keepAwake: input.keepAwake !== false,
     // A download that would leave less than this free on its disk is not started; 0 switches the check off.
     minFreeGb: freeSpaceSetting(input.minFreeGb),
     ollamaRegistry: input.ollamaRegistry === false ? null : httpUrl(input.ollamaRegistry ?? "https://registry.ollama.ai", "library.ollamaRegistry").href.replace(/\/+$/, ""),
