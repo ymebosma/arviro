@@ -19,6 +19,7 @@ The tests are self-contained: they build a small library in a temporary folder a
 - `src/indexer.js`, `src/db.js`, `src/embeddings.js`, `src/copies.js`: building the index.
 - `src/library.js`: the `library` command for the owner; downloads ZIM files, map extracts and documents from the web (`file` entries, inside a document source) from `library.downloads`, checks checksums, keeps `library.json` in `dataDir`. Not reachable by the model.
 - `src/models.js`: whether Ollama's registry has a newer version of the models installed in Ollama, for `library check`, `library update` and the same jobs of the admin page. It only reports; nothing is pulled.
+- `src/awake.js`: asks the system not to go to sleep while `library update` downloads (`caffeinate`, `systemd-inhibit`).
 - `src/kiwix.js`: ZIM books through a kiwix-serve child process.
 - `src/osm.js`: map data, indexing and search.
 - `src/reader.js`: bounded reading of files inside a source.
@@ -56,3 +57,4 @@ The library content, the search index and the owner's configuration live on the 
 - Pages to view articles and maps in a browser, so answers can link to them.
 - A tool for the assistant's own notes and tasks.
 - Titles of "did you mean" suggestions exist for Kiwix sources only.
+- A ZIM book made from a website has the site's menu and footer on every page: a read starts with lines of navigation before the title, and a search snippet can be footer text. That is a weak first screen for a small model.
