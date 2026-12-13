@@ -88,9 +88,11 @@ export function createAdmin({ getArviro, replace, guard, version, log = () => {}
 
   function reload() {
     const current = config();
-    const next = createArviro(loadConfig(current.configPath, { allowMissing: true }), { log });
+    const next = createArviro(loadConfig(current.configPath, { allowMissing: true }), { log, ...(searxngOptions.spawnImpl ? { searxngSpawn: searxngOptions.spawnImpl } : {}) });
     replace(next);
     if (next.config.kiwix.books.length && next.config.tools.kiwixServe) next.kiwix.ensure().catch((error) => log(`kiwix: ${error.message}`));
+    // Arviro's own web search service runs while the server runs: also right after it was installed or switched on.
+    if (next.searxng?.installed()) next.searxng.ensure().catch((error) => log(`web search: ${error.message}`));
     return next;
   }
 
@@ -201,6 +203,7 @@ export function createAdmin({ getArviro, replace, guard, version, log = () => {}
         const result = await installSearxng({ dir: current.web.dir, platform, fetchImpl, log: line, ...searxngOptions });
         // A reload starts the service with the server's next application.
         reload();
+        line("the web search service is starting; a conversation with the switch on can use it in a moment");
         return result;
       });
     }
