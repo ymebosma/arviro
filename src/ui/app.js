@@ -252,7 +252,18 @@ async function searchCatalogue() {
     el("td", {}, present.has(id) ? el("span", { class: "muted", text: "in the list" }) : el("button", { class: "small", type: "button", onclick: () => change("downloads", body) }, "Add")),
   ]));
   const searched = Boolean(query.trim());
-  if (!searched) for (const item of data.curated) addRow(item.title, item.kind === "zim" ? `${item.name} · ${item.note}` : item.url, item.kind === "zim" ? item.name : item.id, item.kind === "zim" ? { zim: item.name } : { map: item.id, url: item.url });
+  if (!searched) {
+    let practical = false;
+    for (const item of data.curated) {
+      // The practical books come last, under a line of their own that says what they are and in which language.
+      if (item.practical && !practical) {
+        practical = true;
+        const english = lang !== "eng" && data.curated.some((other) => other.practical && other.language === "eng");
+        rows.push(el("tr", {}, el("td", { class: "subhead muted", colspan: "3", text: `Practical know-how for when there is no internet.${english ? " Where a book has no edition in your language, the English one is listed." : ""}` })));
+      }
+      addRow(item.title, item.kind === "zim" ? [item.name, item.size ? `about ${item.size}` : null, item.note].filter(Boolean).join(" · ") : item.url, item.kind === "zim" ? item.name : item.id, item.kind === "zim" ? { zim: item.name } : { map: item.id, url: item.url });
+    }
+  }
   if (kind === "zim") for (const book of data.results) addRow(book.title || book.name, [book.name, book.language, book.flavour, book.edition, bytes(book.bytes), book.summary].filter(Boolean).join(" · "), book.name, { zim: book.name });
   else for (const region of data.results) addRow(region.name, `${region.id} · ${region.url}`, region.suggestedId, { map: region.suggestedId, url: region.url });
   $("#catalogue tbody").replaceChildren(...rows);

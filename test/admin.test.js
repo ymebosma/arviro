@@ -412,6 +412,8 @@ test("the catalogue offers curated entries and search results", async () => {
   const curatedConfig = normalizeConfig({ kiwix: { zimDir: path.join(fixture.root, "no-such-zim") }, library: { downloads: books.map((zim) => ({ zim })) } });
   assert.equal(curatedConfig.library.downloads.length, books.length);
   assert.equal(new Set(books).size, books.length);
+  // A practical book says roughly how large it is before it is added.
+  assert.ok(CURATED.filter((item) => item.practical).every((item) => /^\d+(?:\.\d)? (?:MB|GB)$/.test(item.size)));
   assert.ok(curatedFor("zim", "xyz").every((item) => item.language === "eng"), "an unknown language gives the English choices");
   assert.ok(CURATED.every((item) => item.kind === "map" ? /^https:\/\/download\.geofabrik\.de\/.*-latest\.osm\.pbf$/.test(item.url) : /^[a-z0-9.-]+_[a-z]{2}(?:_|$)/.test(item.name)));
 });

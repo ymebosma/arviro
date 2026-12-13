@@ -415,7 +415,9 @@ test("a download that would leave too little free space is not started", async (
   fs.writeFileSync(target, before);
   const full = await createLibrary(makeConfig({ downloads }), disk(4 * 1024 ** 3)).update([], { force: true });
   assert.equal(full.items[0].action, "failed");
-  assert.match(full.items[0].error, /not enough free space: .*4\.0 GB is free, and 5\.0 GB stays free \(library\.minFreeGb\)/);
+  assert.match(full.items[0].error, /not enough free space: .*4\.0 GB is free, and 5\.0 GB must stay free \(library\.minFreeGb\)/);
+  assert.equal(full.items[0].secondTry, undefined, "the disk is the same a moment later: no second round");
+  assert.equal(asked.length, 2, "asked once for the download that fitted and once for this one");
   assert.ok(before.equals(fs.readFileSync(target)));
   assert.ok(!fs.existsSync(`${target}.part`));
   // A smaller reserve lets it through; 0 does not look at the disk at all; a system that does not say is not an obstacle.
@@ -480,6 +482,10 @@ test("the system is asked to stay awake while something is downloaded, and only 
     const current = await createLibrary(makeConfig({ downloads }), options).update();
     assert.equal(current.items[0].action, "current");
     assert.deepEqual(calls, { asked: 1, released: 1 });
+    // A download that does not fit on the disk never starts, so nothing is asked of the system for it.
+    const before2 = calls.asked;
+    await createLibrary(makeConfig({ downloads }), { ...options, freeBytes: () => 0 }).update([], { force: true });
+    assert.equal(calls.asked, before2);
     // Released also when the download fails, and never asked with library.keepAwake off.
     remote.mapFailures = 1000;
     await createLibrary(makeConfig({ downloads }), options).update([], { force: true });

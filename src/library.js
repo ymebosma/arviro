@@ -188,6 +188,8 @@ export function createLibrary(config, { log = () => {}, fetchImpl = fetch, now =
   const settings = config.library;
   const regions = config.sources.maps?.regions || {};
   const keyOf = (item) => `${item.kind}:${item.id}`;
+  // Called when a transfer is about to start; `update` uses it to ask the system to stay awake.
+  let beforeTransfer = () => {};
 
   function loadState() {
     try {
@@ -373,9 +375,11 @@ export function createLibrary(config, { log = () => {}, fetchImpl = fetch, now =
       if (resume) { try { have = fs.statSync(part).size; } catch {} }
       const needed = Math.max(0, (bytes || 0) - have);
       if (free - needed < reserve) {
-        throw new Error(`not enough free space: ${bytes ? `the download needs ${formatBytes(needed)}, ` : ""}${formatBytes(free)} is free, and ${formatBytes(reserve)} stays free (library.minFreeGb)`);
+        // Trying again a moment later finds the same disk.
+        throw new SettledError(`not enough free space: ${bytes ? `the download needs ${formatBytes(needed)}, ` : ""}${formatBytes(free)} is free, and ${formatBytes(reserve)} must stay free (library.minFreeGb)`);
       }
     }
+    beforeTransfer();
     let lastError = null;
     let mismatches = 0;
     for (const url of urls) {
@@ -526,8 +530,6 @@ export function createLibrary(config, { log = () => {}, fetchImpl = fetch, now =
       }
       if (!force && checked.verdict === "current") return { id: item.id, kind: item.kind, action: "current", file: checked.file };
       if (!force && checked.verdict === "unknown") return { id: item.id, kind: item.kind, action: "unknown", file: checked.file };
-      // A laptop that falls asleep halfway stops the download: ask the system to stay awake from the first one on.
-      if (!release) release = settings.keepAwake ? keepAwake() : () => {};
       try {
         const outcome = item.kind === "zim" ? await downloadZim(item, checked.remote, state) : await downloadSingle(item, checked.remote, state);
         saveState(state);
@@ -538,6 +540,9 @@ export function createLibrary(config, { log = () => {}, fetchImpl = fetch, now =
     };
     const selected = select(names);
     const rows = new Map();
+    // A laptop that falls asleep halfway stops the download: ask the system to stay awake from the first transfer
+    // on, so not for an update that finds everything current or a download that does not fit on the disk.
+    beforeTransfer = () => { if (!release) release = settings.keepAwake ? keepAwake() : () => {}; };
     try {
       for (const item of selected) rows.set(item, await attempt(item));
       // One more round at the end for what failed: a server that was down for a moment, a connection that dropped.
@@ -549,6 +554,7 @@ export function createLibrary(config, { log = () => {}, fetchImpl = fetch, now =
         for (const item of again) rows.set(item, { ...(await attempt(item)), secondTry: true });
       }
     } finally {
+      beforeTransfer = () => {};
       release?.();
     }
     const items = selected.map((item) => {

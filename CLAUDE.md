@@ -57,3 +57,4 @@ The library content, the search index and the owner's configuration live on the 
 - Pages to view articles and maps in a browser, so answers can link to them.
 - A tool for the assistant's own notes and tasks.
 - Titles of "did you mean" suggestions exist for Kiwix sources only.
+- A ZIM book made from a website has the site's menu and footer on every page: a read starts with lines of navigation before the title, and a search snippet can be footer text. That is a weak first screen for a small model.
