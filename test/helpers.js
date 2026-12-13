@@ -184,6 +184,9 @@ export function startFakeDownloads() {
     <name>wikipedia_nl_all</name>
     <flavour>${flavour}</flavour>
     <category>wikipedia</category>
+    <tags>wikipedia;_category:wikipedia;_pictures:no;_videos:no;_details:yes;_ftindex:yes</tags>
+    <articleCount>3078764</articleCount>
+    <mediaCount>63304</mediaCount>
     <link rel="http://opds-spec.org/image/thumbnail" href="/catalog/v2/illustration/${flavour}/?size=48" type="image/png;width=48;height=48;scale=1"/>
     <link type="text/html" href="/content/${file}" />
     <link rel="http://opds-spec.org/acquisition/open-access" type="application/x-zim" href="${remote.base}/zim/wikipedia/${file}.zim.meta4" length="${length}" />
@@ -324,6 +327,12 @@ export async function startFakeKiwix() {
     if (article) {
       res.writeHead(200, { "content-type": "text/html" });
       return res.end(`<html><head><title>${article.title}</title></head><body><h1>${article.title}</h1><p>${article.snippet}</p><p>Tweede alinea.</p></body></html>`);
+    }
+    // A book can hold files that are not articles: a PDF behind a list of titles, a picture.
+    const file = { [`/kiwix/content/${WIKIPEDIA_BOOK}/manuals/first-aid.pdf`]: "application/pdf", [`/kiwix/content/${WIKIPEDIA_BOOK}/pictures/splint.png`]: "image/png" }[decodeURIComponent(url.pathname)];
+    if (file) {
+      res.writeHead(200, { "content-type": file });
+      return res.end(Buffer.from("%PDF-1.5\n\u0000\u0001\u00ff binary", "latin1"));
     }
     if ([WIKIPEDIA_BOOK, WIKIVOYAGE_BOOK, MDWIKI_BOOK].some((name) => url.pathname === `/kiwix/content/${name}`)) {
       res.writeHead(302, { location: `${url.pathname}/Hoofdpagina` });
