@@ -123,6 +123,8 @@ export function createAdmin({ getArviro, replace, guard, version, log = () => {}
         dataDir: current.dataDir,
         server: { host: server.host, port: server.port, hasToken: Boolean(server.authToken), hasPublicToken: Boolean(server.publicToken), chatPage: server.chatPage },
         embedding: current.embedding,
+        // The web as a source for a conversation (web.search); the Chat tab then offers its switch.
+        web: Boolean(current.web.search),
       },
       checks,
       sources: status.sources,
@@ -268,7 +270,7 @@ export function createAdmin({ getArviro, replace, guard, version, log = () => {}
     if (route !== "chat") throw new UserInputError("Unknown admin call.");
     const input = body && typeof body === "object" ? body : {};
     // Each turn is its own guard session: the repeat guard then catches loops within a turn, as it does per chat connection.
-    return chat.run({ messages: input.messages, model: input.model, signal, sessionKey: `chat:${Date.now()}:${Math.random()}` });
+    return chat.run({ messages: input.messages, model: input.model, signal, sessionKey: `chat:${Date.now()}:${Math.random()}`, web: input.web === true });
   }
 
   return { api, stream, staticFile, reload, jobs };

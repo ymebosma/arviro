@@ -176,7 +176,8 @@ export function startHttpServer(arviro, { guard, version, log = () => {}, admin:
     let started = false;
     try {
       const chosen = current.config.chat.model || (await chat.models().catch(() => []))[0];
-      const events = chat.run({ messages: conversationFrom(body), model: chosen, signal: controller.signal, sessionKey: `page:${scope}:${Date.now()}:${Math.random()}`, scope, answersOnly: true });
+      // `web`: the reader switched the web on for this conversation; it counts when the owner has switched it on too.
+      const events = chat.run({ messages: conversationFrom(body), model: chosen, signal: controller.signal, sessionKey: `page:${scope}:${Date.now()}:${Math.random()}`, scope, answersOnly: true, web: body?.web === true });
       for await (const event of events) {
         if (!started) { res.writeHead(200, { "content-type": "application/x-ndjson; charset=utf-8", "cache-control": "no-store", "x-accel-buffering": "no" }); started = true; }
         res.write(`${JSON.stringify(event)}\n`);

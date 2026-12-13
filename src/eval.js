@@ -91,12 +91,12 @@ export function madeProblem(answer) {
 export const MANY_SEARCHES = 4;
 
 /** One question through the chat: what the model did and how the answer scores. */
-async function askOne(chat, model, item, sessionKey) {
+async function askOne(chat, model, item, sessionKey, web = false) {
   const started = Date.now();
   const row = { question: item.question, model, searched: [], searches: [], repeated: 0, reads: 0, answer: "", seconds: 0 };
   const searches = new Set();
   try {
-    for await (const event of chat.run({ messages: [{ role: "user", content: item.question }], model, sessionKey })) {
+    for await (const event of chat.run({ messages: [{ role: "user", content: item.question }], model, sessionKey, web })) {
       if (event.type === "tool" && event.name === "search_library") {
         row.searched.push(String(event.args?.source || ""));
         // The words too, so that the saved answers show what the model searched for.
@@ -186,10 +186,12 @@ export function summarize(model, rows) {
 export const MAX_RUNS = 20;
 
 /** The chat settings that decide what a run measures, to tell saved runs apart. */
-export function evalSettings(config) {
+export function evalSettings(config, { web = false } = {}) {
   const { check, think, thinkBudget, checkThink, checkThinkBudget, numPredict, maxRounds, write, writeThink, writeThinkBudget, writeNumPredict } = config.chat;
   return { check, think, thinkBudget, checkThink: checkThink ?? think, checkThinkBudget, numPredict, maxRounds,
-    ...(write === "off" ? {} : { write, writeThink: writeThink ?? think, writeThinkBudget, writeNumPredict }) };
+    ...(write === "off" ? {} : { write, writeThink: writeThink ?? think, writeThinkBudget, writeNumPredict }),
+    // The web switched on for every question (--web), where the owner has switched it on (web.search).
+    ...(web && config.web?.search ? { web: true } : {}) };
 }
 
 /** "check always; thinking xhigh, at most 12000 tokens; in the check round high, at most 4000 tokens" */
@@ -199,6 +201,7 @@ export function formatSettings(settings) {
   const parts = [`check ${settings.check}`, `thinking ${level(settings.think)}, ${budget(settings.thinkBudget)}`];
   if (settings.check !== "off" && (settings.checkThink !== settings.think || settings.checkThinkBudget !== settings.thinkBudget)) parts.push(`in the check round ${level(settings.checkThink)}, ${budget(settings.checkThinkBudget)}`);
   if (settings.write && settings.write !== "off") parts.push(`write ${settings.write}, thinking in the write round ${level(settings.writeThink)}, ${budget(settings.writeThinkBudget)}`);
+  if (settings.web) parts.push("the web switched on");
   return parts.join("; ");
 }
 
@@ -207,9 +210,10 @@ export function formatSettings(settings) {
  * conversation and its own guard session, so one question's calls do not count against the next.
  * A model does not answer the same way twice; several runs show how far its numbers move by themselves.
  * Between runs the model that just ran is unloaded.
+ * `web`: every question is asked with the web switched on, as a reader of the chat page can do per conversation.
  * @returns {Promise<{ model: string, run: number, rows: object[], summary: object }[]>} one entry per model and run
  */
-export async function runEval({ getArviro, guard, version, models, questions, runs = 1, log = () => {}, fetchImpl = fetch, onRow = () => {} }) {
+export async function runEval({ getArviro, guard, version, models, questions, runs = 1, web = false, log = () => {}, fetchImpl = fetch, onRow = () => {} }) {
   const chat = createChat({ getArviro, guard, version, log, fetchImpl });
   const { config } = getArviro();
   const url = config.chat.url || config.embedding.url;
@@ -221,11 +225,11 @@ export async function runEval({ getArviro, guard, version, models, questions, ru
       if (results.length && url) await unloadModel(url, results.at(-1).model, fetchImpl);
       const rows = [];
       for (const [index, item] of questions.entries()) {
-        const row = await askOne(chat, model, item, `eval:${model}:${run}:${index}:${Date.now()}`);
+        const row = await askOne(chat, model, item, `eval:${model}:${run}:${index}:${Date.now()}`, web);
         rows.push(row);
         onRow(row, index, run);
       }
-      results.push({ model, run, rows, summary: summarize(model, rows), settings: evalSettings(config) });
+      results.push({ model, run, rows, summary: summarize(model, rows), settings: evalSettings(config, { web }) });
     }
   }
   return results;

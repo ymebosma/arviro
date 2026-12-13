@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import test, { after } from "node:test";
 import { fileURLToPath } from "node:url";
-import { askedInstead, asksBack, factsIn, formatRow, formatSettings, formatSummary, loadEvalQuestions, madeProblem, saveEval, saysNotFound, spread, summarize } from "../src/eval.js";
+import { askedInstead, asksBack, evalSettings, factsIn, formatRow, formatSettings, formatSummary, loadEvalQuestions, madeProblem, saveEval, saysNotFound, spread, summarize } from "../src/eval.js";
 
 const folder = fs.mkdtempSync(path.join(os.tmpdir(), "arviro-eval-test-"));
 after(() => fs.rmSync(folder, { recursive: true, force: true }));
@@ -147,6 +147,12 @@ test("the check round is scored: the facts before it next to the facts after it"
 test("the settings of a run are said in words", () => {
   const base = { check: "always", think: "xhigh", thinkBudget: 12000, checkThink: "xhigh", checkThinkBudget: 12000 };
   assert.equal(formatSettings(base), "check always; thinking xhigh, at most 12000 tokens");
+  // A run with the web switched on (--web) says so, and only where the owner has the web switched on.
+  assert.equal(formatSettings({ ...base, web: true }), "check always; thinking xhigh, at most 12000 tokens; the web switched on");
+  const chat = { check: "always", think: "xhigh", thinkBudget: 12000, checkThink: null, checkThinkBudget: 12000, numPredict: 8192, maxRounds: 6, write: "off" };
+  assert.equal(evalSettings({ chat, web: { search: "searxng" } }, { web: true }).web, true);
+  assert.equal(evalSettings({ chat, web: { search: false } }, { web: true }).web, undefined);
+  assert.equal(evalSettings({ chat, web: { search: "searxng" } }).web, undefined);
   assert.equal(formatSettings({ ...base, checkThink: false, checkThinkBudget: 0 }), "check always; thinking xhigh, at most 12000 tokens; in the check round off, no limit");
   assert.equal(formatSettings({ ...base, check: "off", think: true, checkThink: false }), "check off; thinking on, at most 12000 tokens");
   assert.equal(formatSettings({ ...base, think: null, checkThink: null, thinkBudget: 0, checkThinkBudget: 0 }), "check always; thinking as the model likes, no limit");

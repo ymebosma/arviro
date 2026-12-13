@@ -206,6 +206,9 @@ function render(overview) {
   renderDownloads(overview);
   renderConnect(overview);
   renderJob(overview.job);
+  // The switch for the web is there when the owner has switched the web on (web.search).
+  $("#chat-web-row").classList.toggle("hidden", !overview.config.web);
+  if (!overview.config.web) $("#chat-web").checked = false;
 }
 
 /** Loads the overview again; false when that failed. */
@@ -307,7 +310,7 @@ async function loadModels() {
     // A model that is in the list: the one chosen before, the server's default, or the first.
     select.value = [remembered, data.default, data.models[0]].find((name) => data.models.includes(name)) || "";
     $("#chat-note").textContent = data.error ? `${data.error} The chat needs Ollama at ${data.url}.`
-      : data.models.length ? "The model runs in Ollama on this computer and uses the same two tools a chat app gets. Nothing leaves this computer."
+      : data.models.length ? `The model runs in Ollama on this computer and uses the same two tools a chat app gets. ${state.overview?.config.web ? "Nothing leaves this computer, unless you switch on the web search: then the questions of that conversation also go to your search service and the pages it finds are fetched." : "Nothing leaves this computer."}`
         : `Ollama at ${data.url} has no chat model yet. Pull one that can call tools; for this computer: ollama pull ${data.suggested || "qwen3.6"} (or use the button under Environment).`;
     chat.modelsLoaded = true;
   } catch (error) {
@@ -326,7 +329,7 @@ function sendChat() {
   chat.view.send(text, {
     url: "/admin/api/chat",
     headers: () => (state.token ? { authorization: `Bearer ${state.token}` } : {}),
-    body: (messages) => ({ messages, model }),
+    body: (messages) => ({ messages, model, web: $("#chat-web").checked }),
   });
 }
 
@@ -358,7 +361,8 @@ function init() {
     onUnauthorized: () => $("#token-panel").classList.remove("hidden"),
   });
   $("#chat-stop").addEventListener("click", () => chat.view.stop());
-  $("#chat-new").addEventListener("click", () => chat.view.reset());
+  // A new conversation starts without the web, like every conversation.
+  $("#chat-new").addEventListener("click", () => { chat.view.reset(); $("#chat-web").checked = false; });
   $("#chat-model").addEventListener("change", () => localStorage.setItem("arviro-chat-model", $("#chat-model").value));
   $("#token-form").addEventListener("submit", (event) => {
     event.preventDefault();

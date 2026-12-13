@@ -6,7 +6,7 @@ Arviro is a small [MCP](https://modelcontextprotocol.io) server that lets a loca
 - **Kiwix ZIM files** such as an offline Wikipedia or Wikivoyage;
 - **OpenStreetMap extracts**, for questions about places and what is near them.
 
-Everything runs on your own computer. Arviro only reads; it cannot change your files, and the server does not use the internet. The only exception is `arviro library`, a command for you: `update` downloads new editions of ZIM files and map extracts, and `check` and `update` ask Ollama's library whether your models have a newer version.
+Everything runs on your own computer. Arviro only reads; it cannot change your files, and the server does not use the internet. There are two exceptions, both yours to choose. One is `arviro library`, a command for you: `update` downloads new editions of ZIM files and map extracts, and `check` and `update` ask Ollama's library whether your models have a newer version. The other is the web as a source for a conversation, which is off unless you switch it on (see [The web, when a reader asks for it](#the-web-when-a-reader-asks-for-it)).
 
 It is made for chat apps that speak MCP, such as [Open WebUI](https://openwebui.com) with a model served by [Ollama](https://ollama.com). It also has a chat page of its own, so that Ollama and Arviro are all you need.
 
@@ -116,6 +116,24 @@ To open it on the other devices of your home network, let the server listen on t
 `0.0.0.0` means every network the computer is on, a VPN included. Then open `http://my-computer.local:8765/` on a phone: the address alone leads to the chat page there, and to the admin page on the computer itself. Opened at an address that is not in `server.allowedHosts`, the page cannot ask and says which address to add. Mind what this opens: without a token, everyone on that network can search and read every source, through the page and through `/mcp` and `/v1` alike (see [Security](#security)). Ollama answers one question at a time, so a second question waits for the first. Set `server.chatPage` to `false` to switch the page off.
 
 Changes are written to the configuration file (relative to `~` where possible) and take effect at once; only `server.*` settings need a restart. Jobs such as an index build run one at a time in the server, with their log on the page. The MCP endpoints do not change: `/admin/` is not a tool, and the model cannot reach it.
+
+### The web, when a reader asks for it
+
+The library is offline. If you want the assistant to be able to look on the internet as well, you can switch that on; a reader then decides per conversation.
+
+- **Off unless you switch it on.** `web.search` is `false` by default. With it on, the chat page and the Chat tab get a switch, "Also search the internet", which is off at the start of every conversation. Only a conversation whose reader switched it on gets the web.
+- **One more source, not another tool.** In such a conversation the model has the source `web` beside the sources of the library: `search_library` with source `web` searches the internet, and `read_document` reads a page that such a search returned. The model is told to search the library first and to say when something comes from the web.
+- **Your own search service.** Arviro does not query a search engine itself: the public search engines refuse programs, or ask for an account and a key. It asks a [SearXNG](https://docs.searxng.org) service that you run, at `web.url`. In SearXNG's `settings.yml`, `search.formats` must include `json`.
+
+  ```json
+  "web": { "search": "searxng", "url": "http://127.0.0.1:8888" }
+  ```
+- **Without a connection** the web search fails after `web.timeoutSeconds` (default 8) and the model is told to answer from the library; for the next minute it fails at once, so nobody waits twice.
+- **What goes out.** The questions the model searches the web with go to your search service and from there to the search engines it uses; the pages that are read are fetched from your computer, so their sites see your address. The page says so next to the switch.
+- **What is kept in.** Only a link that a web search returned can be read, so a web page cannot make the model fetch an address of its choosing, and with it something from your library. A page is only fetched from an address on the public internet, never from your computer or your home network, also after a redirect. A page is read as text, up to 2 MB, within 12 seconds; a PDF or another file is refused.
+- **Not for chat apps.** `/mcp` and `/v1` never have the web: a chat app has no such switch, and it can bring its own web search.
+- With `chat.remember`, a conversation that used the web is saved like any other, so answers that rest on web pages can come back in a later search of the conversations.
+- A web page is less reliable than your library, and a small model can be misled by what a page says. Measure what the switch does to your model with `arviro eval … --web`, which asks every question with the web switched on.
 
 ## Use with Open WebUI
 
@@ -267,6 +285,7 @@ The configuration is one JSON file: `~/.config/arviro/config.json`, or the file 
 | `chat.remember` | Where the chat saves its conversations, so that a later conversation can find them: `{ "all": "<source>", "public": "<source>" }`, each the id of a document source. Unset (default), nothing is saved. See [Remembering conversations](#remembering-conversations). |
 | `chat.writeThink`, `.writeThinkBudget`, `.writeNumPredict` | Thinking in the write round (`false`, `true` or a level name), its budget in tokens, and the tokens the write round may generate. Unset, the write round follows `chat.think`, `chat.thinkBudget` and `chat.numPredict`. |
 | `chat.think` | `false` switches thinking off for models that can think (`qwen3` and the like); `true` switches it on; the name of a level (`"low"`, `"high"`, `"xhigh"`) is passed on as it is, for a model that has levels (`ollama show` lists them; another model answers with an error). Unset leaves it to the model; its thinking is shown dimmed in the chat. A higher level thinks longer, so it may need a higher `chat.thinkBudget` and `chat.numPredict`. With the library tools, thinking off is often the better setting for a small model: answers come faster, and a model that loops in its thinking runs out of room before it answers. |
+| `web.search`, `.url`, `.timeoutSeconds` | The web as a source for a conversation whose reader asks for it: `false` (default) or `"searxng"` with the address of your own SearXNG service in `web.url`; a search may take `timeoutSeconds` (default 8). With it on, no source of your own can have the id `web`. See [The web, when a reader asks for it](#the-web-when-a-reader-asks-for-it). |
 | `guard.windowMs`, `.maxCallsPerWindow`, `.maxCallsTotal` | Loop protection: at most 20 calls per 60 seconds for one connection, and 120 for all connections together. |
 | `tools.pdftotext`, `.kiwixServe`, `.osmium` | Paths of the helper programs, when they are not found automatically. |
 
@@ -368,6 +387,7 @@ Everything is per user and needs no administrator: on macOS two LaunchAgents in 
 - **Private and public.** To share only the public sources with other people, give their chat app the `/public/mcp` URL (or `/public/v1` for the assistant as a model) and keep the token of `/mcp` to yourself. In Open WebUI that means two connections, each with its own access control.
 - **The assistant as a model uses your computer.** Whoever can call `/v1` or `/public/v1`, or open the chat page, can keep the chat model busy. They follow the same rules as the MCP endpoints: local by default, and a token when you set one.
 - **On a home network without a token** (`server.host` on `0.0.0.0`), everyone who is on that network can search and read every source: guests too, and every program on their devices. That is a choice for a network you trust. `server.allowedHosts` then keeps a website in a browser on that network from reaching the server under a name of its own; list only the addresses of your own computer there.
+- **The web, when switched on, is the one way out.** With `web.search` on, a reader of the chat page can let a conversation search the internet: its questions leave the computer, and web pages come in as untrusted text. Arviro reads only links a search returned and only from public addresses, but it cannot make a web page true. Leave it off if nothing may leave.
 - **Documents are untrusted input.** The tool descriptions tell the model so, but a model can still be misled by text in a document. Do not connect Arviro to a model that can also take actions you would not want a document to trigger.
 - **Error messages** to the model never contain file paths; details go to the server's log.
 

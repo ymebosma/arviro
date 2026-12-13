@@ -28,7 +28,8 @@ export function chatPageFile(name) {
  */
 export async function chatPageInfo(arviro, scope, models, unlisted = null) {
   const { config } = arviro;
-  const info = { name: config.chat.assistantName, ready: false, problem: null };
+  // `web`: the owner has switched the web on (web.search), so the page offers its switch.
+  const info = { name: config.chat.assistantName, ready: false, problem: null, web: arviro.web.enabled };
   if (unlisted != null) {
     // The address is the caller's own text; only a plain host name with a port is shown back.
     const address = /^[a-z0-9.\-[\]:]{1,80}$/.test(unlisted) ? unlisted : null;

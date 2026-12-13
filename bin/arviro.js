@@ -20,7 +20,7 @@ import { ServiceError, UserInputError } from "../src/text.js";
 import { installKiwixTools } from "../src/tools.js";
 
 const VERSION = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8")).version;
-const FLAGS = new Set(["public", "full", "force", "no-index", "no-open", "help", "version"]);
+const FLAGS = new Set(["public", "full", "force", "no-index", "no-open", "help", "version", "web"]);
 const USAGE = `Arviro ${VERSION}: search and read your offline library through MCP.
 
 Usage: arviro <command> [options]
@@ -36,7 +36,7 @@ Usage: arviro <command> [options]
   service install            start Arviro at login and keep it running; run the library update weekly   [--no-open]
   service uninstall          undo that
   service status             show whether the service is installed
-  eval <questions.json>      ask a list of questions to chat models and measure the answers  [--model a,b] [--runs <n>] [--save <folder>]
+  eval <questions.json>      ask a list of questions to chat models and measure the answers  [--model a,b] [--runs <n>] [--web] [--save <folder>]
   library status             show the ZIM files and map extracts in the library and how old they are
   library check [name...]    ask the download servers whether newer editions exist, and Ollama's library
                              whether it has newer versions of the models in Ollama
@@ -213,7 +213,7 @@ async function service(config, rest, options) {
  */
 async function evaluate(config, rest, options) {
   const [file] = rest;
-  if (!file) throw new UserInputError("Usage: arviro eval <questions.json> [--model a,b] [--runs <n>] [--save <folder>]. examples/eval.example.json shows the format.");
+  if (!file) throw new UserInputError("Usage: arviro eval <questions.json> [--model a,b] [--runs <n>] [--web] [--save <folder>]. examples/eval.example.json shows the format.");
   const questions = loadEvalQuestions(file);
   const models = String(options.model || config.chat.model || "").split(",").map((name) => name.trim()).filter(Boolean);
   if (!models.length) throw new UserInputError("Name the model(s) to ask: --model qwen3:8b,granite4.2:8b (or set chat.model).");
@@ -228,6 +228,7 @@ async function evaluate(config, rest, options) {
       models,
       questions,
       runs,
+      web: Boolean(options.web),
       log,
       onRow: (row, index, run) => {
         if (index === 0) print(`\n${row.model}${runs > 1 ? ` (run ${run} of ${runs})` : ""}`);
@@ -235,7 +236,8 @@ async function evaluate(config, rest, options) {
       },
     });
     print(`\n${formatSummary(results)}`);
-    print(`settings: ${formatSettings(evalSettings(config))}`);
+    if (options.web && !config.web.search) print("note: --web has no effect, because web.search is off in the configuration");
+    print(`settings: ${formatSettings(evalSettings(config, { web: Boolean(options.web) }))}`);
     for (const saved of saveEval(results, options.save ? path.resolve(options.save) : path.join(config.dataDir, "evals"))) print(`answers: ${saved}`);
   } finally {
     arviro.close();

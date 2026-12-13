@@ -27,6 +27,11 @@
   <main id="messages"></main>
   <p id="hello" class="muted hello"></p>
 
+  <p id="web-row" class="webrow hidden">
+    <label><input type="checkbox" id="web"> <span data-text="web">Also search the internet</span></label>
+    <span id="web-note" class="muted hidden" data-text="webNote">The questions of this conversation also go to a search service on the internet.</span>
+  </p>
+
   <form id="form" class="row composer">
     <textarea id="input" rows="2" class="grow" data-placeholder="ask" placeholder="Ask something about the library…"></textarea>
     <button type="submit" id="send" data-text="send">Send</button>
