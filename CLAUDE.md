@@ -58,4 +58,4 @@ The library content, the search index and the owner's configuration live on the 
 - A tool for the assistant's own notes and tasks.
 - Titles of "did you mean" suggestions exist for Kiwix sources only.
 - A ZIM book that is a collection of PDF files behind a list of titles (the zimgit libraries, some copies of websites) cannot be used: kiwix-serve's search finds nothing in it and a PDF inside a book is refused when read. Using them needs the PDFs taken out of the ZIM and indexed like documents.
-- A ZIM book made from a website has the site's menu and footer on every page: a read starts with lines of navigation before the title, and a search snippet can be footer text. That is a weak first screen for a small model.
+- A ZIM book made from a website has the site's menu and footer on every page: a read starts with lines of navigation before the title, and a search snippet can be footer text. That is a weak first screen for a small model. Such a book can also hold the same page several times under language paths (Ready.gov, Appropedia), and those copies take places in the search results.
