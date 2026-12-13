@@ -492,7 +492,7 @@ test("from another address than the computer's own: the chat page answers, the a
     assert.equal((await fetch(`${base}/chat/`)).status, 200);
     assert.equal((await fetch(`${base}/chat/chat.js`, { headers: { origin: base } })).status, 200, "a browser asks for a module script with the page's Origin");
     assert.equal((await fetch(`${base}/chat/chat.js`, { headers: { origin: "http://evil.example" } })).status, 403);
-    assert.deepEqual(await (await fetch(`${base}/chat/api/info`)).json(), { name: "Bieb", ready: false, problem: `Questions cannot be asked from this address yet. The owner adds "${address}:${port}" to server.allowedHosts in the configuration of Arviro.` });
+    assert.deepEqual(await (await fetch(`${base}/chat/api/info`)).json(), { name: "Bieb", ready: false, problem: `Questions cannot be asked from this address yet. The owner adds "${address}:${port}" to server.allowedHosts in the configuration of Arviro.`, unlisted: `${address}:${port}` });
     assert.equal((await fetch(`${base}/chat/api/info`, { headers: { origin: base } })).status, 403);
     assert.equal((await pageTurn(base, "/chat", [user("How do I treat a burn?")], { origin: base })).response.status, 403);
     // On the computer itself nothing is missing.

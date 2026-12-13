@@ -304,7 +304,8 @@ async function loadModels() {
     const data = await api("chat/models");
     const remembered = localStorage.getItem("arviro-chat-model");
     select.replaceChildren(...(data.models.length ? data.models.map((name) => el("option", { value: name, text: name })) : [el("option", { value: "", text: "no chat model in Ollama" })]));
-    select.value = data.models.includes(remembered) ? remembered : data.default || data.models[0] || "";
+    // A model that is in the list: the one chosen before, the server's default, or the first.
+    select.value = [remembered, data.default, data.models[0]].find((name) => data.models.includes(name)) || "";
     $("#chat-note").textContent = data.error ? `${data.error} The chat needs Ollama at ${data.url}.`
       : data.models.length ? "The model runs in Ollama on this computer and uses the same two tools a chat app gets. Nothing leaves this computer."
         : `Ollama at ${data.url} has no chat model yet. Pull one that can call tools; for this computer: ollama pull ${data.suggested || "qwen3.6"} (or use the button under Environment).`;

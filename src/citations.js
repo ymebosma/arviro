@@ -150,6 +150,8 @@ const SOURCES_LINE = /^[\s*_#>-]*(?:sources?|bronnen|bron|quellen|quelle)\b[\s*_
 const QUOTE_MARKS = "\"“„'‘«";
 const NONE_ITEM = /^(?:none|geen|keine|aucune?|-)\b/i;
 const PIECE_SPLIT = /[\s`"'<>,;]+/;
+// One character at which PIECE_SPLIT cuts.
+const PIECE_CUT = /[\s`"'<>,;]/;
 // How an item begins that is a remark about the sources, not a source: a note, a quotation, a cross-reference.
 const REMARKS = [
   "note", "nb", "n b", "let op", "opmerking", "toelichting", "hinweis", "remarque",
@@ -366,12 +368,29 @@ export function checkCitations(answer, ledger, { sources = [] } = {}) {
   const described = sources.filter((source) => sourceIds.has(String(source.id).toLowerCase()));
   const sourceWords = new Set([...sourceIds, ...described.map((source) => source.description || "")].flatMap((name) => [...contentWords(name), ...normalizeComparable(name).split(" ")]));
   const mapWords = new Set([...ledger.mapSources].flatMap((id) => normalizeComparable(id).split(" ")).concat(ledger.mapSources.size ? ["openstreetmap", "osm"] : []));
+  // A link with a quotation mark, an apostrophe or a comma in it ('…/Guide/…+bij+"L-vormige"+batterijen/117505',
+  // "…/Paris,_Texas") is cut there when the answer is split into pieces. The part before the cut is known when
+  // the whole link stands in the answer.
+  const cutLinks = new Map();
+  for (const full of paths) {
+    const at = full.search(PIECE_CUT);
+    if (at < 0) continue;
+    const begin = normalPath(trimPiece(full.slice(0, at)));
+    if (begin) cutLinks.set(begin, [...(cutLinks.get(begin) || []), full]);
+  }
+  const lowered = cutLinks.size ? text.toLowerCase() : "";
+  const written = new Map();
+  const inAnswer = (full) => {
+    if (!written.has(full)) written.set(full, lowered.includes(full));
+    return written.get(full);
+  };
   const knownPath = (piece) => {
     let wanted = normalPath(piece);
     // ".../documents/manual.pdf": the model left the beginning out.
     for (const lead of [".../", "…/", "../", "./"]) while (wanted.startsWith(lead)) wanted = wanted.slice(lead.length);
     if (!wanted) return false;
     if (paths.some((candidate) => candidate === wanted || candidate.endsWith(`/${wanted}`) || wanted.endsWith(`/${candidate}`))) return true;
+    if (cutLinks.get(wanted)?.some(inAnswer)) return true;
     // "manuals/.../stove-manual.pdf", "manuals/kitchen/...2021.pdf": the model left the middle out. The parts
     // have to stand in a known path in that order, with its beginning and a recognisable end.
     const mark = wanted.includes("...") ? "..." : wanted.includes("…") ? "…" : null;

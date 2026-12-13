@@ -91,11 +91,13 @@ async function serve(config, options = {}) {
   const server = await startHttpServer(arviro, { guard, version: VERSION, log });
   // The admin page can replace the application after a configuration change, so always close the current one.
   closeOnExit({ close: () => server.current().close(), kiwix: { stop: () => server.current().kiwix.stop() } }, () => server.close());
-  log(`listening on ${server.url}  (all sources: /mcp, public sources: /public/mcp${config.server.chatPage ? ", chat page: /chat/" : ""}${config.server.admin ? `, admin page: ${server.url}/admin/` : ""})`);
+  // The admin page is for this computer: on a server that listens on every address, its address is the computer's own.
+  const local = ["0.0.0.0", "::"].includes(config.server.host) ? `http://127.0.0.1:${server.port}` : server.url;
+  log(`listening on ${server.url}  (all sources: /mcp, public sources: /public/mcp${config.server.chatPage ? ", chat page: /chat/" : ""}${config.server.admin ? `, admin page: ${local}/admin/` : ""})`);
   if (config.missing) {
-    log(`no configuration file at ${config.configPath} yet; open ${server.url}/admin/ to add sources`);
+    log(`no configuration file at ${config.configPath} yet; open ${local}/admin/ to add sources`);
     // A first start: the admin page is where everything begins, so open it.
-    if (config.server.admin && !options["no-open"]) openInBrowser(`${server.url}/admin/`);
+    if (config.server.admin && !options["no-open"]) openInBrowser(`${local}/admin/`);
   }
   if (!config.server.authToken && arviro.sources("all").some((source) => source.private)) {
     log("note: private sources are served on /mcp without a token, so every program on this computer can read them; set server.authToken to prevent that");
@@ -190,7 +192,8 @@ async function service(config, rest, options) {
   else throw new UserInputError(`Unknown service command "${action}". Use: service install, uninstall or status.`);
   for (const line of lines) print(line);
   if (action === "install") {
-    const url = `http://${config.server.host}:${config.server.port}`;
+    // On a server that listens on every address, the admin page is at the computer's own.
+    const url = `http://${["0.0.0.0", "::"].includes(config.server.host) ? "127.0.0.1" : config.server.host}:${config.server.port}`;
     print(`admin page: ${url}/admin/`);
     // The service is starting; give it a moment before opening the page.
     const deadline = Date.now() + 15000;

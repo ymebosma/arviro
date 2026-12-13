@@ -257,6 +257,26 @@ test("checkCitations: a line that describes and then lists, remarks, labels, and
   assert.deepEqual(check("Antwoord.\n\nBronnen:\n- Imaginary Handbook\n- other/made-up.pdf\n- Imaginary Guide (it is the default)\n- Site.gov/made-up.html"), ["other/made-up.pdf", "Site.gov/made-up.html", "Imaginary Handbook", "Imaginary Guide (it is the default)"]);
 });
 
+test("checkCitations knows a link with a quotation mark, an apostrophe or a comma in it", () => {
+  const known = createLedger();
+  const guide = "/kiwix/content/ifixit_nl_all_2025-12/Guide/iPhone%2BVervanging%2Bvan%2Bde%2Bkleefstrips%2Bbij%2B%22L-vormige%22%2Bbatterijen/117505";
+  known.record("search_library", { source: "ifixit", query: "batterij" }, JSON.stringify({ source: "ifixit", results: [{ title: "iPhone Vervanging van de kleefstrips bij \"L-vormige\" batterijen", read: { source: "ifixit", path: guide } }] }));
+  known.record("read_document", { source: "ifixit", path: guide }, "source: ifixit\nlines: 1-80 of 120\n1 | iPhone Vervanging van de kleefstrips");
+  known.record("search_library", { source: "wikipedia", query: "Den Bosch" }, JSON.stringify({ source: "wikipedia", results: [
+    { title: "'s-Hertogenbosch", read: { source: "wikipedia", path: "/kiwix/content/wikipedia_nl_all/'s-Hertogenbosch" } },
+    { title: "Paris, Texas", read: { source: "wikipedia", path: "/kiwix/content/wikipedia_nl_all/Paris,_Texas_(film)" } },
+  ] }));
+  // The model writes the link as it reads: the quotation marks of the title in it.
+  const written = '/kiwix/content/ifixit_nl_all_2025-12/Guide/iPhone+Vervanging+van+de+kleefstrips+bij+"L-vormige"+batterijen/117505';
+  assert.deepEqual(checkCitations(`Volg de handleiding.\n\nBron: ${written}`, known), []);
+  assert.deepEqual(checkCitations(`Zie ${written} voor de stappen.`, known), []);
+  assert.deepEqual(checkCitations(`Bron: ${guide}`, known), [], "and as the search gave it");
+  assert.deepEqual(checkCitations("Zie /kiwix/content/wikipedia_nl_all/'s-Hertogenbosch en /kiwix/content/wikipedia_nl_all/Paris,_Texas_(film).", known), []);
+  // A link that only begins like a known one is still pointed out.
+  assert.deepEqual(checkCitations('Bron: /kiwix/content/ifixit_nl_all_2025-12/Guide/iPhone+Vervanging+van+de+kleefstrips+bij+"andere"+batterijen/999', known), ["/kiwix/content/ifixit_nl_all_2025-12/Guide/iPhone+Vervanging+van+de+kleefstrips+bij+"]);
+  assert.deepEqual(checkCitations("Zie /kiwix/content/wikipedia_nl_all/Paris,_France.", known), ["/kiwix/content/wikipedia_nl_all/Paris"]);
+});
+
 test("checkCitations is linear in the length of the answer", () => {
   const known = ledger();
   for (const hostile of ["a/".repeat(200_000), `${"x".repeat(400_000)}/`, `Sources: ${"; a".repeat(50_000)}`, "/".repeat(400_000), `x/${")".repeat(20_000)}`, `(${"(".repeat(200_000)}a/b.md`, `Sources: ${"word ".repeat(100_000)}`, `Sources: ${'"a '.repeat(100_000)}`, `Sources: ${"(pagina ".repeat(100_000)}`, `Sources: ${"p. 1, ".repeat(100_000)}`, `Sources: ${"a1".repeat(200_000)}`, `Sources: ${"*a ".repeat(100_000)}`, `Sources: x:\n${"- a b c d is e\n".repeat(30_000)}`, `${"a/b.c.d.e ".repeat(40_000)}`, `Sources:\n${"- ibid x\n".repeat(40_000)}`, `a/${"...".repeat(100_000)}b.md`, `${"a/...b.md ".repeat(40_000)}`, `Sources: ${'"a b c." ; '.repeat(40_000)}`, `Sources:\n${"- hoofdstuk 1 2 3\n".repeat(12_000)}`, `Sources: ${")".repeat(400_000)}`, `Sources: ${"p. 1: \"a\"; ".repeat(20_000)}`, `${"Sources x\n".repeat(50_000)}`, `Sources: ${"**".repeat(200_000)}`, `Sources: ${"0".repeat(400_000)}`, `Sources: ${"safe water at home ".repeat(50_000)}`, `Sources:\n${"- note: x\n".repeat(50_000)}`, "](".repeat(200_000), `Sources: ${".../".repeat(100_000)}a.pdf`, `Sources: ${"a: b - c (d, ".repeat(50_000)}`]) {
