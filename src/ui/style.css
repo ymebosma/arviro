@@ -49,10 +49,14 @@ button { font: inherit; padding: 7px 14px; border-radius: 6px; border: 1px solid
 button.secondary { background: transparent; color: var(--text); border-color: var(--line); }
 button.small { padding: 3px 10px; font-size: 13px; }
 button:disabled { opacity: 0.5; cursor: default; }
+td button { overflow-wrap: normal; }
 table { width: 100%; border-collapse: collapse; margin-top: 8px; }
 td { padding: 8px 6px; border-top: 1px solid var(--line); vertical-align: top; }
 td.state { width: 28px; font-weight: 700; }
-td.label { white-space: nowrap; width: 1%; padding-right: 16px; }
+td.label { width: 1%; padding-right: 16px; }
+td.label > div { width: max-content; max-width: min(22em, 40vw); overflow-wrap: anywhere; }
+td.detail { overflow-wrap: anywhere; }
+#connect td.label > div { max-width: min(14em, 40vw); }
 .ok { color: var(--ok); }
 .bad { color: var(--bad); }
 code, pre { font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; background: var(--code); border-radius: 4px; }

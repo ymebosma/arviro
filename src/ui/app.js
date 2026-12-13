@@ -53,6 +53,9 @@ const bytes = (value) => {
 const age = (days) => (days == null ? "" : days < 1 ? "today" : days < 60 ? `${Math.floor(days)} days old` : days < 730 ? `${Math.floor(days / 30)} months old` : `${Math.floor(days / 365)} years old`);
 const day = (iso) => (iso ? String(iso).slice(0, 10) : "");
 
+/** The first column of a table: a name that stays on one line unless it is long, as the path of a downloaded file can be. */
+const labelCell = (children) => el("td", { class: "label" }, el("div", {}, children));
+
 function copyButton(text) {
   return el("button", { class: "secondary small", type: "button", onclick: () => navigator.clipboard?.writeText(text).then(() => toast("Copied.")) }, "Copy");
 }
@@ -62,9 +65,9 @@ function renderChecks(checks) {
   body.replaceChildren(...checks.map((check) => {
     const cells = [
       el("td", { class: `state ${check.ok ? "ok" : "bad"}`, text: check.ok ? "✓" : "✗" }),
-      el("td", { class: "label", text: check.label }),
+      labelCell(check.label),
     ];
-    const detail = el("td", {}, [el("div", { text: check.detail })]);
+    const detail = el("td", { class: "detail" }, [el("div", { text: check.detail })]);
     if (!check.ok && check.advice) {
       const advice = el("div", { class: "advice muted" }, [check.advice.text, " "]);
       if (check.advice.command) advice.append(el("code", { text: check.advice.command }), copyButton(check.advice.command));
@@ -83,8 +86,8 @@ function renderChecks(checks) {
 function renderSources(sources) {
   const rows = sources.filter((source) => source.type === "documents").map((source) => el("tr", {}, [
     el("td", { class: `state ${source.exists ? "ok" : "bad"}`, text: source.exists ? "✓" : "✗" }),
-    el("td", { class: "label" }, [el("b", { text: source.id }), source.private ? el("span", { class: "muted", text: " private" }) : ""]),
-    el("td", {}, [el("div", { text: source.path }), el("div", { class: "muted", text: source.description })]),
+    labelCell([el("b", { text: source.id }), source.private ? el("span", { class: "muted", text: " private" }) : ""]),
+    el("td", { class: "detail" }, [el("div", { text: source.path }), el("div", { class: "muted", text: source.description })]),
     el("td", {}, el("button", { class: "secondary small", type: "button", onclick: () => removeSource(source.id) }, "Remove")),
   ]));
   $("#sources tbody").replaceChildren(...(rows.length ? rows : [el("tr", {}, el("td", { class: "muted", text: "No document folders yet." }))]));
@@ -113,8 +116,8 @@ function renderDownloads(overview) {
     const verdict = verdictOf(state.lastCheck?.[`${row.kind}:${row.id}`]);
     return el("tr", {}, [
       el("td", { class: `state ${row.exists ? "ok" : "bad"}`, text: row.exists ? "✓" : "–" }),
-      el("td", { class: "label" }, [el("b", { text: row.id }), el("span", { class: "muted", text: ` ${row.kind}` })]),
-      el("td", {}, [
+      labelCell([el("b", { text: row.id }), el("span", { class: "muted", text: ` ${row.kind}` })]),
+      el("td", { class: "detail" }, [
         el("div", { text: facts.join("  ·  ") }),
         row.note ? el("div", { class: "muted", text: row.note }) : "",
         row.managed ? "" : el("div", { class: "muted", text: "not in the download list; it stays as it is" }),
@@ -150,9 +153,9 @@ function renderConnect(overview) {
     ["This page", `${base}/admin/`, "from this computer"],
   ];
   $("#connect tbody").replaceChildren(...rows.map(([label, url, note]) => el("tr", {}, [
-    el("td", { class: "label", text: label }),
-    el("td", {}, [el("code", { text: url }), " ", copyButton(url)]),
-    el("td", { class: "muted", text: note }),
+    labelCell(label),
+    el("td", { class: "detail" }, [el("code", { text: url }), " ", copyButton(url)]),
+    el("td", { class: "muted detail", text: note }),
   ])));
   $("#stdio-snippet").textContent = JSON.stringify({ mcpServers: { arviro: { command: "node", args: ["/path/to/arviro/bin/arviro.js", "stdio"] } } }, null, 2);
 }
@@ -210,11 +213,14 @@ function render(overview) {
   renderJob(overview.job);
 }
 
+/** Loads the overview again; false when that failed. */
 async function refresh() {
   try {
     render(await api("overview"));
+    return true;
   } catch (error) {
     toast(error.message, true);
+    return false;
   }
 }
 
@@ -247,8 +253,8 @@ async function searchCatalogue() {
   const present = new Set(state.overview.downloads.map((item) => item.id));
   const rows = [];
   const addRow = (title, note, id, body) => rows.push(el("tr", {}, [
-    el("td", { class: "label" }, el("b", { text: title })),
-    el("td", {}, [el("div", { text: note })]),
+    labelCell(el("b", { text: title })),
+    el("td", { class: "detail" }, [el("div", { text: note })]),
     el("td", {}, present.has(id) ? el("span", { class: "muted", text: "in the list" }) : el("button", { class: "small", type: "button", onclick: () => change("downloads", body) }, "Add")),
   ]));
   const searched = Boolean(query.trim());
@@ -458,13 +464,18 @@ function newChat() {
   $("#chat-messages").replaceChildren();
 }
 
+/** What a tab asks the server for by itself, when it does not have it yet. */
+function loadTab(name) {
+  if (name === "library" && !$("#catalogue tbody").children.length) searchCatalogue();
+  if (name === "chat" && !chat.modelsLoaded) loadModels();
+}
+
 function init() {
   for (const tab of document.querySelectorAll(".tab")) {
     tab.addEventListener("click", () => {
       for (const other of document.querySelectorAll(".tab")) other.classList.toggle("active", other === tab);
       for (const pane of document.querySelectorAll(".tabpane")) pane.classList.toggle("active", pane.id === `tab-${tab.dataset.tab}`);
-      if (tab.dataset.tab === "library" && !$("#catalogue tbody").children.length) searchCatalogue();
-      if (tab.dataset.tab === "chat" && !chat.modelsLoaded) loadModels();
+      loadTab(tab.dataset.tab);
     });
   }
   $("#chat-form").addEventListener("submit", (event) => { event.preventDefault(); sendChat(); });
@@ -478,7 +489,9 @@ function init() {
     event.preventDefault();
     state.token = $("#token-input").value.trim();
     sessionStorage.setItem("arviro-token", state.token);
-    refresh();
+    $("#toast").classList.add("hidden");
+    // The open tab asked without the token and was refused; with the token it asks again.
+    refresh().then((ok) => { if (ok) loadTab($(".tab.active")?.dataset.tab); });
   });
   $("#recheck").addEventListener("click", refresh);
   $("#library-check").addEventListener("click", () => startJob({ job: "library-check" }));
