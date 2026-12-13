@@ -8,6 +8,7 @@ import { saysNotFound } from "./answers.js";
 import { createChat, outsideCode, unloadModel } from "./chat.js";
 import { ConfigError } from "./config.js";
 import { normalizeComparable } from "./text.js";
+import { WEB_SOURCE } from "./web.js";
 
 export { saysNotFound };
 
@@ -93,12 +94,14 @@ export const MANY_SEARCHES = 4;
 /** One question through the chat: what the model did and how the answer scores. */
 async function askOne(chat, model, item, sessionKey, web = false) {
   const started = Date.now();
-  const row = { question: item.question, model, searched: [], searches: [], repeated: 0, reads: 0, answer: "", seconds: 0 };
+  // With the web switched on (--web): how often the web was searched and how many of its pages were read.
+  const row = { question: item.question, model, searched: [], searches: [], repeated: 0, reads: 0, ...(web ? { webSearches: 0, webReads: 0 } : {}), answer: "", seconds: 0 };
   const searches = new Set();
   try {
     for await (const event of chat.run({ messages: [{ role: "user", content: item.question }], model, sessionKey, web })) {
       if (event.type === "tool" && event.name === "search_library") {
         row.searched.push(String(event.args?.source || ""));
+        if (web && event.args?.source === WEB_SOURCE) row.webSearches += 1;
         // The words too, so that the saved answers show what the model searched for.
         row.searches.push({ source: String(event.args?.source || ""), query: String(event.args?.query || ""), ...(event.args?.pathPrefix ? { pathPrefix: String(event.args.pathPrefix) } : {}) });
         // The same search again (same source, same words): the repeat guard answers it, but it costs a round.
@@ -106,7 +109,10 @@ async function askOne(chat, model, item, sessionKey, web = false) {
         if (searches.has(key)) row.repeated += 1;
         searches.add(key);
       }
-      if (event.type === "tool" && event.name === "read_document") row.reads += 1;
+      if (event.type === "tool" && event.name === "read_document") {
+        row.reads += 1;
+        if (web && event.args?.source === WEB_SOURCE) row.webReads += 1;
+      }
       if (event.type === "message" && event.message.role === "assistant" && !event.message.tool_calls) row.answer = event.message.content;
       // The answer before the check round (chat.check), to score the check itself.
       if (event.type === "draft") row.firstAnswer = event.message.content;
@@ -125,6 +131,10 @@ async function askOne(chat, model, item, sessionKey, web = false) {
   }
   row.seconds = Math.round((Date.now() - started) / 100) / 10;
   const found = factsIn(row.answer, item.facts);
+  // A question the library cannot answer was written for the library alone: with the web switched on, an answer
+  // after a web search is not a miss. It is counted by itself.
+  const fromWeb = item.expect === "not-found" && Boolean(row.webSearches) && !saysNotFound(row.answer) && !askedInstead(row.answer, item, 0);
+  if (fromWeb) row.answeredFromWeb = true;
   Object.assign(row, {
     factsFound: found.length,
     factsTotal: item.facts.length,
@@ -133,7 +143,7 @@ async function askOne(chat, model, item, sessionKey, web = false) {
     // A model that answers with a question of its own has not answered yet: that is neither right nor wrong.
     // What is made may end with an offer; the words of the answer are the text around the code.
     askedBack: askedInstead(item.expect === "make" ? outsideCode(row.answer) : row.answer, item, found.length),
-    notFoundOk: item.expect === "not-found" ? (saysNotFound(row.answer) ? true : askedInstead(row.answer, item, 0) ? null : false) : null,
+    notFoundOk: item.expect === "not-found" ? (saysNotFound(row.answer) ? true : askedInstead(row.answer, item, 0) || fromWeb ? null : false) : null,
     empty: !row.answer.trim() || row.answer.startsWith("[The model"),
     // A request to make something: what is wrong with the result, or null when it is whole.
     ...(item.expect === "make" ? { madeProblem: madeProblem(row.answer) } : {}),
@@ -180,6 +190,14 @@ export function summarize(model, rows) {
     made: count((row) => row.made),
     madeOk: share(count((row) => row.madeProblem === null), count((row) => row.madeProblem !== undefined)),
     secondsAverage: rows.length ? Math.round((rows.reduce((sum, row) => sum + row.seconds, 0) / rows.length) * 10) / 10 : 0,
+    // The web switched on (--web): the questions that went to the web, the searches and pages there, and the
+    // questions the library cannot answer that were answered from the web.
+    ...(rows.some((row) => row.webSearches !== undefined) ? {
+      webQuestions: count((row) => row.webSearches > 0),
+      webSearches: rows.reduce((sum, row) => sum + (row.webSearches || 0), 0),
+      webReads: rows.reduce((sum, row) => sum + (row.webReads || 0), 0),
+      notFoundFromWeb: count((row) => row.answeredFromWeb),
+    } : {}),
   };
 }
 
@@ -292,6 +310,8 @@ export function formatRow(row, index) {
     else if (row.searched.length >= MANY_SEARCHES) parts.push(`MANY SEARCHES (${row.searched.length})`);
     if (row.rightSource === false && !didNothing(row)) parts.push("WRONG SOURCE");
     if (row.reads) parts.push(`read ${row.reads}`);
+    if (row.webSearches) parts.push(`web: ${row.webSearches} ${row.webSearches === 1 ? "search" : "searches"}${row.webReads ? `, ${row.webReads} read` : ""}`);
+    if (row.answeredFromWeb) parts.push("answered from the web");
     if (row.factsTotal) parts.push(`facts ${row.factsFound}/${row.factsTotal}${row.missing.length ? ` (missing: ${row.missing.join("; ")})` : ""}`);
     if (row.notFoundOk === false) parts.push("DID NOT SAY IT IS NOT THERE");
     if (row.askedBack) parts.push("ASKED BACK");
@@ -317,6 +337,9 @@ const COLUMNS = [
 // Shown when a check round ran (chat.check): the facts before it stand next to the facts after it.
 const CHECK_COLUMNS = [["checked", "checked"], ["check changed", "checkChanged"], ["check set aside", "checkSetAside"], ["facts before check", "factsBeforeCheck", true]];
 
+// Shown for a run with the web switched on (--web).
+const WEB_COLUMNS = [["web questions", "webQuestions"], ["web searches", "webSearches"], ["web pages read", "webReads"], ["not-found from web", "notFoundFromWeb"]];
+
 // Shown when the writing step ran (chat.write) or the questions hold requests to make something.
 const MAKE_COLUMNS = [["write step", "made"], ["made whole", "madeOk", true]];
 
@@ -327,7 +350,7 @@ const MAKE_COLUMNS = [["write step", "made"], ["made whole", "madeOk", true]];
 export function formatSummary(results) {
   const models = perModel(results);
   const several = models.some(([, runs]) => runs.length > 1);
-  const columns = [...COLUMNS, ...(results.some((result) => result.summary.checked) ? CHECK_COLUMNS : []), ...(results.some((result) => result.summary.made || result.summary.madeOk !== null) ? MAKE_COLUMNS : [])];
+  const columns = [...COLUMNS, ...(results.some((result) => result.summary.checked) ? CHECK_COLUMNS : []), ...(results.some((result) => result.summary.made || result.summary.madeOk !== null) ? MAKE_COLUMNS : []), ...(results.some((result) => result.summary.webQuestions !== undefined) ? WEB_COLUMNS : [])];
   const header = ["model", ...(several ? ["runs"] : []), ...columns.map(([title]) => title)];
   const rows = models.map(([model, runs]) => {
     const numbers = spread(runs.map((run) => run.summary));
