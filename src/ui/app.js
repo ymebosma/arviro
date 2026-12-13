@@ -63,7 +63,7 @@ function renderChecks(checks) {
       detail.append(advice);
     }
     if (!check.ok && check.fix) {
-      const labels = { "ollama-pull": "Pull the model", "ollama-pull-chat": "Pull the chat model", index: "Build the index", "library-update": "Run the library update", "kiwix-tools": "Install kiwix-tools" };
+      const labels = { "ollama-pull": "Pull the model", "ollama-pull-chat": "Pull the chat model", index: "Build the index", "library-update": "Run the library update", "kiwix-tools": "Install kiwix-tools", searxng: "Install the web search service" };
       detail.append(el("div", { class: "advice" }, el("button", { class: "small", type: "button", onclick: () => startJob({ job: check.fix }) }, labels[check.fix] || "Fix")));
     }
     cells.push(detail);

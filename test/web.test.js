@@ -285,14 +285,16 @@ test("the environment check says whether the search service is there, without se
   assert.match(missing.advice.text, /Start your SearXNG service/);
 });
 
-test("web settings: off by default, a search service of the owner's own, and no source named web beside it", () => {
+test("web settings: off by default, a search service, and no source named web beside it", () => {
   const at = { configPath: "/tmp/arviro-test/config.json" };
-  assert.deepEqual(normalizeConfig({}, at).web, { search: false, url: null, timeoutSeconds: 8 });
+  const off = normalizeConfig({}, at).web;
+  assert.deepEqual([off.search, off.url, off.managed, off.timeoutSeconds], [false, null, false, 8]);
   assert.equal(normalizeConfig({ web: { search: false, url: "http://127.0.0.1:8888" } }, at).web.search, false);
-  assert.deepEqual(normalizeConfig({ web: { search: "SearXNG", url: "http://127.0.0.1:8888/", timeoutSeconds: 4 } }, at).web, { search: "searxng", url: "http://127.0.0.1:8888", timeoutSeconds: 4 });
+  const theirs = normalizeConfig({ web: { search: "SearXNG", url: "http://127.0.0.1:8888/", timeoutSeconds: 4 } }, at).web;
+  assert.deepEqual([theirs.search, theirs.url, theirs.managed, theirs.timeoutSeconds], ["searxng", "http://127.0.0.1:8888", false, 4]);
   assert.throws(() => normalizeConfig({ web: { search: "duckduckgo" } }, at), /web\.search must be false or "searxng"/);
-  assert.throws(() => normalizeConfig({ web: { search: "searxng" } }, at), /web\.url must be the address of your SearXNG/);
-  assert.throws(() => normalizeConfig({ web: { search: "searxng", url: "ftp://example.org" } }, at), /web\.url/);
+  assert.throws(() => normalizeConfig({ web: { search: "searxng", url: "ftp://example.org" } }, at), /web\.url must be the address of your own SearXNG/);
+  assert.throws(() => normalizeConfig({ web: { search: "searxng", url: "not an address" } }, at), /web\.url/);
   assert.throws(() => normalizeConfig({ web: { search: "searxng", url: "http://127.0.0.1:8888", timeoutSeconds: 0 } }, at), /web\.timeoutSeconds/);
   assert.throws(() => normalizeConfig({ web: [] }, at), /web must be an object/);
   assert.throws(() => normalizeConfig({ sources: { web: { path: "/tmp/arviro-test/web" } }, web: { search: "searxng", url: "http://127.0.0.1:8888" } }, at), /give the source "web" under "sources" another id/);

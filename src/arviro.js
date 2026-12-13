@@ -8,6 +8,7 @@ import { buildEvidence } from "./evidence.js";
 import { createKiwix } from "./kiwix.js";
 import { TOOL_READ } from "./names.js";
 import { createOsmSearch } from "./osm.js";
+import { createSearxng } from "./searxng.js";
 import { readDocument } from "./reader.js";
 import { guessLanguage, languageName, normalizeComparable, normalizePathPrefix, ServiceError, UserInputError } from "./text.js";
 import { createWeb, WEB_SOURCE } from "./web.js";
@@ -65,7 +66,9 @@ export function inferPrefix(routes, query) {
  */
 export function createArviro(config, { embedder = createEmbedder(config.embedding), kiwix = null, web = null, log = () => {} } = {}) {
   const kiwixService = kiwix || createKiwix({ kiwix: config.kiwix, binary: config.tools.kiwixServe, log });
-  const webService = web || createWeb({ web: config.web, log });
+  // The search service of Arviro's own, when the owner has the web on and no service of his own (web.managed).
+  const searxng = config.web.managed ? createSearxng({ dir: config.web.dir, port: config.web.port, log }) : null;
+  const webService = web || createWeb({ web: config.web, service: searxng, log });
   // The web as a source: not one of the library, and only for a conversation whose reader asked for it.
   const webSource = Object.freeze({ id: WEB_SOURCE, type: "web", private: false, description: "The internet, through a web search. Not part of the library: use it when the library does not have the answer or the question is about something recent." });
   let index = null;
@@ -258,9 +261,10 @@ export function createArviro(config, { embedder = createEmbedder(config.embeddin
 
   function close() {
     kiwixService.stop();
+    searxng?.stop();
     if (index) index.db.close();
     index = null;
   }
 
-  return { config, sources, search, read, status, close, kiwix: kiwixService, web: webService };
+  return { config, sources, search, read, status, close, kiwix: kiwixService, web: webService, searxng };
 }

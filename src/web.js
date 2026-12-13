@@ -155,12 +155,14 @@ export function parseSearxng(text, limit = 5) {
 
 /**
  * @param {object} options
- * @param {{ search: false|"searxng", url: string|null, timeoutSeconds: number }} options.web  config.web
+ * @param {{ search: false|"searxng", url: string|null, managed: boolean, timeoutSeconds: number }} options.web  config.web
+ * @param {{ url: string, ensure(): Promise<void> }} [options.service]  Arviro's own search service (searxng.js), when
+ *   the owner has none of his own (`web.managed`); it is started when a search needs it
  * @param {(address: string) => boolean} [options.allowAddress]  which addresses a page may be read from (tests)
  * @param {() => number} [options.now]
  * @param {number} [options.pageTimeoutMs]  how long fetching a page may take (tests)
  */
-export function createWeb({ web, log = () => {}, allowAddress = isPublicAddress, now = Date.now, pageTimeoutMs = PAGE_TIMEOUT_MS }) {
+export function createWeb({ web, service = null, log = () => {}, allowAddress = isPublicAddress, now = Date.now, pageTimeoutMs = PAGE_TIMEOUT_MS }) {
   const enabled = Boolean(web?.search);
   // The links the searches returned, with the time until which each can be read.
   const links = new Map();
@@ -180,11 +182,15 @@ export function createWeb({ web, log = () => {}, allowAddress = isPublicAddress,
   async function search(query, { limit = 5 } = {}) {
     if (!enabled) throw new UserInputError("The web is not a source of this library.");
     if (now() < downUntil) throw new ServiceError(OFFLINE);
-    const url = new URL(`${web.url}/search`);
-    url.searchParams.set("q", query);
-    url.searchParams.set("format", "json");
     let found = null;
     try {
+      if (web.managed) {
+        if (!service) throw new Error("the web search service is not set up");
+        await service.ensure();
+      }
+      const url = new URL(`${web.managed ? service.url : web.url}/search`);
+      url.searchParams.set("q", query);
+      url.searchParams.set("format", "json");
       // The search service is the owner's own, at an address of the owner's choosing.
       const response = await get(url, { allowAddress: null, timeoutMs: web.timeoutSeconds * 1000, maxBytes: MAX_SEARCH_BYTES, accept: "application/json" });
       if (response.status !== 200) throw new Error(`the search service answered ${response.status}${response.status === 403 ? " (is the json format switched on in its settings?)" : ""}`);

@@ -2,6 +2,7 @@
 // and what to do about it on this platform.
 import fs from "node:fs";
 import os from "node:os";
+import { searxngInstalled } from "./searxng.js";
 
 const OLLAMA_URL = "https://ollama.com/download";
 const KIWIX_URL = "https://download.kiwix.org/release/kiwix-tools/";
@@ -193,7 +194,12 @@ export async function checkEnvironment(config, status, { fetchImpl = fetch, plat
 
   // The web as a source (web.search): whether the owner's search service is there. The question is not a search,
   // so nothing goes out to a search engine for it.
-  if (config.web?.search) {
+  if (config.web?.managed) {
+    const installed = searxngInstalled(config.web.dir, platform);
+    check("web", "web search (SearXNG)", Boolean(installed),
+      installed ? `Arviro's own, SearXNG ${installed.commit.slice(0, 7)} with Python ${installed.python}; it runs on port ${config.web.port} of this computer while the server runs` : "not installed yet",
+      installed ? {} : { advice: { text: "Let Arviro install its web search service (SearXNG, about 160 MB; it needs Python 3.10 to 3.13, or uv). Until then a conversation with the web switched on is answered from the library.", command: "arviro setup" }, fix: "searxng" });
+  } else if (config.web?.search) {
     let answer = null;
     try { answer = (await fetchImpl(`${config.web.url}/`, { signal: AbortSignal.timeout(3000) })).status; } catch {}
     const ok = answer !== null && answer < 500;

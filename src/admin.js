@@ -17,6 +17,7 @@ import { checkModels, describeModel } from "./models.js";
 import { checkEnvironment, hasModel, pullModel, recommendChatModel } from "./setup.js";
 import { UserInputError } from "./text.js";
 import { installKiwixTools, KIWIX_TOOLS_URL } from "./tools.js";
+import { installSearxng } from "./searxng.js";
 
 const UI_DIR = fileURLToPath(new URL("./ui/", import.meta.url));
 const STATIC = { "": "index.html", "index.html": "index.html", "app.js": "app.js", "chatview.js": "chatview.js", "markdown.js": "markdown.js", "style.css": "style.css" };
@@ -71,7 +72,7 @@ export function listFolders(requested) {
  * @param {() => object} options.getArviro   the running application
  * @param {(next: object) => void} options.replace   swap in a new application after the configuration changed
  */
-export function createAdmin({ getArviro, replace, guard, version, log = () => {}, fetchImpl = fetch, platform = process.platform, binDir = userBinDir(platform), kiwixToolsUrl = KIWIX_TOOLS_URL, memory = null }) {
+export function createAdmin({ getArviro, replace, guard, version, log = () => {}, fetchImpl = fetch, platform = process.platform, binDir = userBinDir(platform), kiwixToolsUrl = KIWIX_TOOLS_URL, memory = null, searxng: searxngOptions = {} }) {
   const jobs = createJobs(log);
   const config = () => getArviro().config;
   const chat = createChat({ getArviro, guard, version, log, fetchImpl, memory });
@@ -190,6 +191,15 @@ export function createAdmin({ getArviro, replace, guard, version, log = () => {}
       return jobs.start("install kiwix-tools", async (line) => {
         const result = await installKiwixTools({ binDir, platform, fetchImpl, log: line, listingUrl: kiwixToolsUrl });
         // The configuration finds kiwix-serve in that folder by itself; a reload picks it up and starts kiwix-serve.
+        reload();
+        return result;
+      });
+    }
+    if (job === "searxng") {
+      if (!current.web.managed) throw new UserInputError("The web search service is Arviro's own only with web.search on and without web.url.");
+      return jobs.start("install the web search service", async (line) => {
+        const result = await installSearxng({ dir: current.web.dir, platform, fetchImpl, log: line, ...searxngOptions });
+        // A reload starts the service with the server's next application.
         reload();
         return result;
       });
