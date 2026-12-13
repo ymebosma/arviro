@@ -190,5 +190,15 @@ export async function checkEnvironment(config, status, { fetchImpl = fetch, plat
       + (index.buildStatus === "ready" ? "" : "; last build did not finish"),
       ok ? {} : { advice: { text: "Run the index again.", command: "arviro index" }, fix: "index" });
   }
+
+  // The web as a source (web.search): whether the owner's search service is there. The question is not a search,
+  // so nothing goes out to a search engine for it.
+  if (config.web?.search) {
+    let answer = null;
+    try { answer = (await fetchImpl(`${config.web.url}/`, { signal: AbortSignal.timeout(3000) })).status; } catch {}
+    const ok = answer !== null && answer < 500;
+    check("web", "web search (SearXNG)", ok, ok ? `${config.web.url} answers; a search needs "json" in search.formats of its settings.yml` : `${config.web.url} ${answer === null ? "does not answer" : `answers ${answer}`}`,
+      ok ? {} : { advice: { text: "Start your SearXNG service, or correct web.url. Until then a conversation with the web switched on is answered from the library.", url: "https://docs.searxng.org" } });
+  }
   return checks;
 }

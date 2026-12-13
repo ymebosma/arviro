@@ -6,6 +6,7 @@ import { createArviro } from "../src/arviro.js";
 import { normalizeConfig } from "../src/config.js";
 import { createGuard } from "../src/guard.js";
 import { createMcpServer } from "../src/mcp.js";
+import { checkEnvironment } from "../src/setup.js";
 import { ServiceError, UserInputError } from "../src/text.js";
 import { createWeb, isPublicAddress, parseSearxng } from "../src/web.js";
 import { fixtureConfig, makeFixture } from "./helpers.js";
@@ -263,6 +264,25 @@ test("the web is a source only for a caller that asks for it, and only when the 
     arviro.close();
     off.close();
   }
+});
+
+test("the environment check says whether the search service is there, without searching", async () => {
+  const status = { index: { exists: false }, sources: [] };
+  const report = async (web) => (await checkEnvironment(fixtureConfig(fixture, web ? { web } : {}), status, { platform: "linux" })).find((check) => check.id === "web");
+  assert.equal(await report(null), undefined, "no line while the web is off");
+  const before = seen.engine.length;
+  const there = await report({ search: "searxng", url: address(engine) });
+  assert.equal(there.ok, true);
+  assert.match(there.detail, /answers; a search needs "json" in search\.formats/);
+  assert.deepEqual(seen.engine.slice(before), ["/"], "the service was asked for its page, not for a search");
+  const closed = http.createServer();
+  await new Promise((resolve) => closed.listen(0, "127.0.0.1", resolve));
+  const gone = address(closed);
+  await new Promise((resolve) => closed.close(resolve));
+  const missing = await report({ search: "searxng", url: gone });
+  assert.equal(missing.ok, false);
+  assert.match(missing.detail, /does not answer$/);
+  assert.match(missing.advice.text, /Start your SearXNG service/);
 });
 
 test("web settings: off by default, a search service of the owner's own, and no source named web beside it", () => {
