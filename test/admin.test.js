@@ -585,7 +585,9 @@ test("Environment suggests a chat model for this computer's memory, and the page
     assert.equal(job.name, "pull fresh-chat:8b");
     assert.ok(ollama.models.includes("fresh-chat:8b:latest"));
     const models = (await api("chat/models", { base: other.url })).body;
-    assert.equal(models.default, "fresh-chat:8b");
+    // The default is the name as Ollama lists it, with its tag, so that the page can select it.
+    assert.equal(models.default, "fresh-chat:8b:latest");
+    assert.ok(models.models.includes(models.default));
     assert.ok(["qwen3.6", "granite4.2", "granite4.2:3b"].includes(models.suggested));
   } finally {
     await other.close();
@@ -635,6 +637,13 @@ test("the chat answers with the library tools through Ollama", async () => {
     const models = await api("chat/models", { base: other.url });
     assert.deepEqual(models.body.models, ["chatty:latest"], "embedding models are left out");
     assert.equal(models.body.default, "chatty:latest");
+    // chat.model without its tag is the same model: the default is the name in the list.
+    const untagged = await startServer({}, { chat: { url: ollama.url(), model: "chatty" } });
+    try {
+      assert.equal((await api("chat/models", { base: untagged.url })).body.default, "chatty:latest");
+    } finally {
+      await untagged.close();
+    }
 
     ollama.chats.length = 0;
     const { status, events } = await chatTurn(other.url, { messages: [{ role: "user", content: "How long should I cool a burn?" }] });

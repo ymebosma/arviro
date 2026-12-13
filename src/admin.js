@@ -208,7 +208,9 @@ export function createAdmin({ getArviro, replace, guard, version, log = () => {}
         // Without chat.model: the model Arviro suggests for this computer when it is there, else the first one.
         const suggested = recommendChatModel().model;
         const fallback = models.find((name) => hasModel([name], suggested)) || models[0] || null;
-        return { status: 200, body: { models, default: current.chat.model || fallback, suggested, url: current.chat.url || current.embedding.url } };
+        // The default is a name of the list: Ollama lists "name:latest" where the configuration may say "name".
+        const configured = current.chat.model ? models.find((name) => hasModel([name], current.chat.model)) || current.chat.model : null;
+        return { status: 200, body: { models, default: configured || fallback, suggested, url: current.chat.url || current.embedding.url } };
       } catch (error) {
         return { status: 200, body: { models: [], default: current.chat.model || null, url: current.chat.url || current.embedding.url, error: "Ollama is not reachable; see Environment." } };
       }

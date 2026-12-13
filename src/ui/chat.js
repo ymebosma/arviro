@@ -14,12 +14,14 @@ const TEXTS = {
   en: {
     ask: "Ask something about the library…", send: "Send", stop: "Stop", newChat: "New chat", conversations: "Conversations", close: "Close", remove: "Delete",
     empty: "No earlier conversations on this device.", kept: "Earlier conversations are kept on this device only.", tokenText: "This server asks for a token.", useToken: "Use token", unreachable: "The server does not answer.",
+    unlisted: (address) => `Questions cannot be asked from this address yet. The owner adds "${address}" to server.allowedHosts in the configuration of Arviro.`,
     hello: (name) => `Ask a question; ${name} looks it up in the library.`,
     labels: {},
   },
   nl: {
     ask: "Stel een vraag over de bibliotheek…", send: "Verstuur", stop: "Stop", newChat: "Nieuw gesprek", conversations: "Gesprekken", close: "Sluiten", remove: "Verwijderen",
     empty: "Nog geen eerdere gesprekken op dit apparaat.", kept: "Eerdere gesprekken worden alleen op dit apparaat bewaard.", tokenText: "Deze server vraagt om een token.", useToken: "Gebruik token", unreachable: "De server antwoordt niet.",
+    unlisted: (address) => `Vanaf dit adres kunnen nog geen vragen worden gesteld. De eigenaar zet "${address}" in server.allowedHosts in de configuratie van Arviro.`,
     hello: (name) => `Stel een vraag; ${name} zoekt het op in de bibliotheek.`,
     labels: {
       thinking: "Denkt na…", thought: "Nagedacht", working: "Bezig…", stopped: "[gestopt]",
@@ -31,6 +33,7 @@ const TEXTS = {
   de: {
     ask: "Stelle eine Frage zur Bibliothek…", send: "Senden", stop: "Stopp", newChat: "Neues Gespräch", conversations: "Gespräche", close: "Schließen", remove: "Löschen",
     empty: "Noch keine früheren Gespräche auf diesem Gerät.", kept: "Frühere Gespräche werden nur auf diesem Gerät gespeichert.", tokenText: "Dieser Server verlangt ein Token.", useToken: "Token verwenden", unreachable: "Der Server antwortet nicht.",
+    unlisted: (address) => `Von dieser Adresse aus können noch keine Fragen gestellt werden. Der Besitzer trägt "${address}" in server.allowedHosts in der Konfiguration von Arviro ein.`,
     hello: (name) => `Stelle eine Frage; ${name} schlägt in der Bibliothek nach.`,
     labels: {
       thinking: "Denkt nach…", thought: "Nachgedacht", working: "Arbeitet…", stopped: "[gestoppt]",
@@ -42,6 +45,7 @@ const TEXTS = {
   fr: {
     ask: "Posez une question sur la bibliothèque…", send: "Envoyer", stop: "Arrêter", newChat: "Nouvelle conversation", conversations: "Conversations", close: "Fermer", remove: "Supprimer",
     empty: "Pas encore de conversations sur cet appareil.", kept: "Les conversations précédentes ne sont conservées que sur cet appareil.", tokenText: "Ce serveur demande un jeton.", useToken: "Utiliser le jeton", unreachable: "Le serveur ne répond pas.",
+    unlisted: (address) => `Il n'est pas encore possible de poser des questions depuis cette adresse. Le propriétaire ajoute « ${address} » à server.allowedHosts dans la configuration d'Arviro.`,
     hello: (name) => `Posez une question ; ${name} cherche dans la bibliothèque.`,
     labels: {
       thinking: "Réflexion…", thought: "Réflexion terminée", working: "En cours…", stopped: "[arrêté]",
@@ -121,7 +125,7 @@ async function loadInfo() {
     state.name = info.name || state.name;
     $("#name").textContent = state.name;
     document.title = state.name;
-    showHello(info.ready ? null : info.problem);
+    showHello(info.ready ? null : info.unlisted ? texts.unlisted(info.unlisted) : info.problem);
   } catch {
     showHello(texts.unreachable);
   }

@@ -29,9 +29,13 @@ export function chatPageFile(name) {
 export async function chatPageInfo(arviro, scope, models, unlisted = null) {
   const { config } = arviro;
   const info = { name: config.chat.assistantName, ready: false, problem: null };
-  // The address is the caller's own text; only a plain host name with a port is shown back.
-  if (unlisted != null) info.problem = `Questions cannot be asked from this address yet. The owner adds ${/^[a-z0-9.\-[\]:]{1,80}$/.test(unlisted) ? `"${unlisted}"` : "it"} to server.allowedHosts in the configuration of Arviro.`;
-  else if (config.embedding.provider !== "ollama" && !config.chat.url) info.problem = "The chat is not set up on this server yet: it needs Ollama (chat.url).";
+  if (unlisted != null) {
+    // The address is the caller's own text; only a plain host name with a port is shown back.
+    const address = /^[a-z0-9.\-[\]:]{1,80}$/.test(unlisted) ? unlisted : null;
+    info.problem = `Questions cannot be asked from this address yet. The owner adds ${address ? `"${address}"` : "it"} to server.allowedHosts in the configuration of Arviro.`;
+    // For the page, which says the same in the reader's language.
+    info.unlisted = address || "";
+  } else if (config.embedding.provider !== "ollama" && !config.chat.url) info.problem = "The chat is not set up on this server yet: it needs Ollama (chat.url).";
   else if (!arviro.sources(scope).length) info.problem = "This library has no sources yet.";
   else if (!config.chat.model) {
     // Without chat.model the chat uses the first chat model Ollama has.
