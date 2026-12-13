@@ -1,0 +1,265 @@
+// A conversation on a page: the bubbles, the model's work (thinking, lookups, notes) and one turn sent to the
+// server. Used by the Chat tab of the admin page and by the chat page (chat.html).
+import { parseMarkdown } from "./markdown.js";
+
+export function el(tag, attributes = {}, children = []) {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(attributes)) {
+    if (key === "class") node.className = value;
+    else if (key === "text") node.textContent = value;
+    else if (key.startsWith("on")) node.addEventListener(key.slice(2), value);
+    else node.setAttribute(key, value);
+  }
+  for (const child of [].concat(children)) node.append(child);
+  return node;
+}
+
+/** The words the view shows itself. A page may give its own, in the reader's language. */
+export const LABELS = Object.freeze({
+  thinking: "Thinking…",
+  thought: "Thought",
+  working: "Working…",
+  stopped: "[stopped]",
+  searched: (source, query, prefix) => `Searched ${source || "the library"}: "${query}"${prefix ? ` in ${prefix}` : ""}`,
+  read: (source, path, offset) => `Read ${source}: ${path}${offset ? ` from ${offset}` : ""}`,
+  readList: "Read",
+  seenList: "Seen in search results",
+  noLookup: "No library lookup in this answer.",
+  lookups: (count) => (count === 1 ? "1 lookup" : `${count} lookups`),
+  token: "Enter the server token first.",
+  failed: (status) => `The server answered ${status}.`,
+});
+
+/** DOM nodes for the tree of parseMarkdown; the model's text only ever becomes text nodes. */
+function renderInline(parts) {
+  return parts.map((part) => {
+    if (typeof part === "string") return document.createTextNode(part);
+    if (part.type === "br") return el("br");
+    return el(part.type, {}, renderInline(part.children));
+  });
+}
+
+function renderMarkdown(text) {
+  return parseMarkdown(text).map((block) => {
+    if (block.type === "pre") return el("pre", { text: block.children[0] });
+    if (block.type === "h") return el(`h${Math.min(block.level + 2, 6)}`, {}, renderInline(block.children));
+    if (block.type === "ul" || block.type === "ol") return el(block.type, {}, block.items.map((item) => el("li", {}, renderInline(item))));
+    return el("p", {}, renderInline(block.children));
+  });
+}
+
+/**
+ * @param {object} options
+ * @param {HTMLElement} options.list  where the conversation is shown
+ * @param {boolean} [options.quiet]  thinking, lookups and notes of a turn go into one folded block, and the page
+ *   keeps what the user and the assistant wrote, not the lookups (as a chat app does)
+ * @param {object} [options.labels]  words that replace those of LABELS
+ * @param {(busy: boolean) => void} [options.onBusy]
+ * @param {() => void} [options.onUnauthorized]  the server asked for its token
+ * @param {(history: object[]) => void} [options.onChange]  the conversation grew by a question or an answer
+ */
+export function createChatView({ list, quiet = false, labels = {}, onBusy = () => {}, onUnauthorized = () => {}, onChange = () => {} }) {
+  const words = { ...LABELS, ...labels };
+  const view = { history: [], busy: false };
+  let controller = null;
+  // A turn that still runs when the page is emptied belongs to the conversation before it.
+  let generation = 0;
+
+  function addBubble(role, text = "") {
+    const node = el("div", { class: `msg ${role}`, text });
+    list.append(node);
+    node.scrollIntoView({ block: "end" });
+    return node;
+  }
+
+  /** An assistant bubble shows its text as Markdown; the raw text is kept on the node. */
+  function setAnswer(bubble, text) {
+    bubble.dataset.raw = text;
+    bubble.replaceChildren(...renderMarkdown(text));
+  }
+
+  const callLabel = (name, args) => (name === "search_library" ? words.searched(args.source || "", args.query || "", args.pathPrefix || "")
+    : name === "read_document" ? words.read(args.source || "", args.path || "", args.offset || 0) : `${name} ${JSON.stringify(args)}`);
+
+  /** Under an answer: the documents the model actually opened, and (not on a quiet page) those it only saw in search results. */
+  function showSources(bubble, turn) {
+    const name = (item) => `${item.title || item.path}${item.path && item.title ? ` (${item.source}: ${item.path})` : ` (${item.source})`}`;
+    const lines = [];
+    if (turn.read?.length) lines.push(`${words.readList}: ${turn.read.map(quiet ? (item) => item.title || item.path || item.source : name).join("; ")}`);
+    if (!quiet && turn.seen?.length) lines.push(`${words.seenList}: ${turn.seen.slice(0, 6).map(name).join("; ")}${turn.seen.length > 6 ? "; …" : ""}`);
+    if (!turn.looked && !turn.read?.length) lines.push(words.noLookup);
+    if (!lines.length) return;
+    const node = el("div", { class: "msg sources muted" }, lines.map((line) => el("div", { text: line })));
+    if (bubble.isConnected) bubble.after(node);
+    else list.append(node);
+  }
+
+  /** Empties the page and the conversation; a turn that runs is stopped. */
+  view.reset = () => {
+    controller?.abort();
+    generation += 1;
+    view.history = [];
+    list.replaceChildren();
+  };
+
+  /** Shows an earlier conversation: what the user and the assistant wrote. */
+  view.show = (messages) => {
+    view.reset();
+    for (const message of messages) {
+      if (message.role === "user") addBubble("user", message.content);
+      else if (message.role === "assistant" && message.content) setAnswer(addBubble("assistant"), message.content);
+      else continue;
+      view.history.push({ role: message.role, content: message.content });
+    }
+  };
+
+  view.stop = () => controller?.abort();
+
+  /**
+   * One turn: the user's text goes to `url` with the conversation, and the events that come back are shown.
+   * @param {string} text
+   * @param {object} request
+   * @param {string} request.url
+   * @param {() => object} [request.headers]  headers besides the content type (a token)
+   * @param {(history: object[]) => object} request.body  the request body for a conversation
+   */
+  view.send = async (text, { url, headers = () => ({}), body }) => {
+    if (!text || view.busy) return;
+    view.history.push({ role: "user", content: text });
+    onChange(view.history);
+    addBubble("user", text);
+    view.busy = true;
+    controller = new AbortController();
+    const { signal } = controller;
+    const started = generation;
+    onBusy(true);
+    let bubble = addBubble("assistant");
+    let call = null;
+    let thinking = null;
+    // An answer that goes through the check round: shown dimmed until the final answer replaces it.
+    let draft = null;
+    // On a quiet page: the one folded block of this turn, with its thinking, lookups and notes.
+    let work = null;
+    let lookups = 0;
+    const workBlock = (status) => {
+      if (!work) {
+        work = el("details", { class: "call work" }, [el("summary", { text: words.working }), el("div", { class: "steps" })]);
+        // The bubble of a round that only called tools is gone by the time its lookups are told.
+        if (bubble.isConnected) bubble.before(work);
+        else list.append(work);
+      }
+      if (status) work.querySelector("summary").textContent = status;
+      return work.querySelector(".steps");
+    };
+    // A thinking model's reasoning is shown dimmed while it streams, and folded away once the answer starts.
+    const think = (part) => {
+      if (quiet) {
+        const steps = workBlock(words.thinking);
+        if (!thinking) { thinking = el("pre", { class: "thinking", text: "" }); steps.append(thinking); }
+        thinking.textContent += part;
+        return;
+      }
+      if (!thinking) {
+        thinking = el("details", { class: "call thinking", open: "" }, [el("summary", { text: words.thinking }), el("pre", { text: "" })]);
+        bubble.before(thinking);
+      }
+      thinking.querySelector("pre").textContent += part;
+      thinking.scrollIntoView({ block: "end" });
+    };
+    const doneThinking = () => {
+      if (!thinking) return;
+      if (!quiet) {
+        thinking.removeAttribute("open");
+        thinking.querySelector("summary").textContent = words.thought;
+      }
+      thinking = null;
+    };
+    const keep = (message) => {
+      if (generation !== started) return;
+      // A quiet page keeps the texts only; the answer of a turn is its last message without tool calls.
+      if (quiet && (message.role !== "assistant" || message.tool_calls?.length || !message.content)) return;
+      view.history.push(quiet ? { role: "assistant", content: message.content } : message);
+      if (message.role === "assistant" && !message.tool_calls?.length) onChange(view.history);
+    };
+    const handle = (event) => {
+      if (event.type === "thinking") { think(event.text); }
+      else if (event.type === "token") { doneThinking(); setAnswer(bubble, (bubble.dataset.raw || "") + event.text); bubble.scrollIntoView({ block: "end" }); }
+      else if (event.type === "tool") {
+        doneThinking();
+        if (quiet) {
+          lookups += 1;
+          const label = callLabel(event.name, event.args || {});
+          workBlock(label).append(el("div", { text: label }));
+        } else {
+          call = el("details", { class: "call" }, [el("summary", { text: callLabel(event.name, event.args || {}) }), el("pre", { text: "…" })]);
+          list.append(call);
+          call.scrollIntoView({ block: "end" });
+        }
+      }
+      else if (event.type === "toolResult") { if (call) call.querySelector("pre").textContent = event.text; call = null; }
+      else if (event.type === "draft") {
+        doneThinking();
+        draft = { bubble, message: event.message };
+        bubble.classList.add("draft");
+        bubble = addBubble("assistant");
+      }
+      else if (event.type === "message") {
+        keep(event.message);
+        // The final answer takes the place of the one that was checked.
+        if (draft && event.message.role === "assistant" && !event.message.tool_calls) { draft.bubble.remove(); draft = null; }
+        // A turn that only calls tools has no text; its bubble goes, and a new one follows the tool result.
+        if (event.message.role === "assistant" && !bubble.textContent) bubble.remove();
+        if (event.message.role === "tool") bubble = addBubble("assistant");
+      }
+      else if (event.type === "retry") { setAnswer(bubble, ""); }
+      else if (event.type === "note") {
+        doneThinking();
+        if (quiet) workBlock().append(el("div", { class: "muted", text: event.text }));
+        else bubble.before(el("div", { class: "msg note muted", text: event.text }));
+      }
+      else if (event.type === "turn") { showSources(bubble, event); }
+      else if (event.type === "error") { addBubble("error", event.message); }
+    };
+    try {
+      const response = await fetch(url, { method: "POST", headers: { "content-type": "application/json", ...headers() }, body: JSON.stringify(body(view.history)), signal });
+      if (response.status === 401) { onUnauthorized(); throw new Error(words.token); }
+      if (!response.ok) {
+        const answer = await response.json().catch(() => ({}));
+        throw new Error((typeof answer.error === "string" ? answer.error : answer.error?.message) || words.failed(response.status));
+      }
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffered = "";
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffered += decoder.decode(value, { stream: true });
+        let newline;
+        while ((newline = buffered.indexOf("\n")) >= 0) {
+          const line = buffered.slice(0, newline).trim();
+          buffered = buffered.slice(newline + 1);
+          if (line) handle(JSON.parse(line));
+        }
+      }
+      doneThinking();
+      if (!bubble.textContent) bubble.remove();
+    } catch (error) {
+      doneThinking();
+      if (signal.aborted) { if (!bubble.textContent && bubble.isConnected) bubble.textContent = words.stopped; }
+      else {
+        // An answer that never began leaves no empty bubble above the message.
+        if (!bubble.textContent && !draft) bubble.remove();
+        addBubble("error", error.message);
+      }
+    } finally {
+      // Stopped or failed during the check: the answer that was being checked is the answer.
+      if (draft) { draft.bubble.classList.remove("draft"); keep(draft.message); if (!bubble.textContent || bubble.textContent === words.stopped) bubble.remove(); }
+      if (work) work.querySelector("summary").textContent = lookups ? words.lookups(lookups) : words.thought;
+      view.busy = false;
+      if (controller?.signal === signal) controller = null;
+      onBusy(false);
+    }
+  };
+
+  return view;
+}

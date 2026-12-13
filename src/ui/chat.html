@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Arviro</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body class="chatpage">
+  <header class="chatbar">
+    <h1 id="name">Arviro</h1>
+    <span class="row">
+      <button type="button" id="list-open" class="secondary" data-text="conversations">Conversations</button>
+      <button type="button" id="new" class="secondary" data-text="newChat">New chat</button>
+    </span>
+  </header>
+
+  <section id="token-panel" class="card hidden">
+    <p data-text="tokenText">This server asks for a token.</p>
+    <form id="token-form" class="row">
+      <input type="password" id="token-input" placeholder="token" autocomplete="off">
+      <button type="submit" data-text="useToken">Use token</button>
+    </form>
+  </section>
+
+  <main id="messages"></main>
+  <p id="hello" class="muted hello"></p>
+
+  <form id="form" class="row composer">
+    <textarea id="input" rows="2" class="grow" data-placeholder="ask" placeholder="Ask something about the library…"></textarea>
+    <button type="submit" id="send" data-text="send">Send</button>
+    <button type="button" id="stop" class="secondary hidden" data-text="stop">Stop</button>
+  </form>
+
+  <dialog id="list">
+    <div class="row between">
+      <h2 data-text="conversations">Conversations</h2>
+      <button type="button" id="list-close" class="secondary" data-text="close">Close</button>
+    </div>
+    <p class="muted" data-text="kept">Earlier conversations are kept on this device only.</p>
+    <ul id="list-items"></ul>
+  </dialog>
+
+  <script type="module" src="chat.js"></script>
+</body>
+</html>

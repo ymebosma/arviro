@@ -5,6 +5,7 @@ import http from "node:http";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { ConfigError, createAdmin } from "./admin.js";
 import { createChat } from "./chat.js";
+import { chatPageFile, chatPageInfo } from "./chatpage.js";
 import { chunkWriter, completion, conversationFrom, MODEL_IDS, modelList, turnParts } from "./completions.js";
 import { createMemory } from "./conversations.js";
 import { createMcpServer, SERVER_NAME } from "./mcp.js";
@@ -46,8 +47,10 @@ function tokenMatches(header, token) {
 /**
  * Endpoints: POST /mcp (all sources), POST /public/mcp (public sources only), GET /health,
  * the chat as a model under /v1 (all sources) and /public/v1 (public sources only): GET models and
- * POST chat/completions, and the admin page under /admin/ (see admin.js) for connections from this computer.
- * `server.authToken` protects /mcp, /v1 and the admin API; `server.publicToken` protects /public/mcp and /public/v1;
+ * POST chat/completions, the chat page under /chat/ (all sources) and /public/chat/ (public sources only; see
+ * chatpage.js), and the admin page under /admin/ (see admin.js) for connections from this computer.
+ * `server.authToken` protects /mcp, /v1, the API of /chat/ and the admin API; `server.publicToken` protects /public/mcp,
+ * /public/v1 and the API of /public/chat/;
  * the token for all sources is also accepted on the public endpoints.
  * @param {object} [options.admin]  `fetchImpl` and `platform` for the admin page's checks (tests)
  * @returns {Promise<{ url: string, port: number, replace(next): void, close(): Promise<void> }>}
@@ -142,6 +145,55 @@ export function startHttpServer(arviro, { guard, version, log = () => {}, admin:
   }
 
   /**
+   * The chat page: its files, GET api/info and POST api/chat (the events of a turn, one JSON object per line).
+   * The path decides the scope, as for MCP, and the scope's token is asked for the API when one is set.
+   * The page sends what the user and the assistant wrote; the model is the server's own.
+   */
+  async function handleChatPage(req, res, scope, rest) {
+    if (!rest.startsWith("api/")) {
+      if (req.method !== "GET") return rpcError(res, 405, "Method not allowed.", { allow: "GET" });
+      const file = chatPageFile(rest);
+      if (!file) return rpcError(res, 404, "Not found.");
+      res.writeHead(200, { "content-type": file.type, "content-length": file.body.length, "cache-control": "no-store", "content-security-policy": "default-src 'self'; img-src 'self' data:", "x-content-type-options": "nosniff" });
+      return res.end(file.body);
+    }
+    if (!authorized(req, scope)) return send(res, 401, { error: "This server has a token; enter it to use the chat." }, { "www-authenticate": "Bearer" });
+    const route = rest.slice("api/".length);
+    if (route === "info") {
+      if (req.method !== "GET") return send(res, 405, { error: "Method not allowed." }, { allow: "GET" });
+      // A question is sent with the page's Origin, which is only accepted at an address the owner listed.
+      const host = String(req.headers.host || "").toLowerCase();
+      return send(res, 200, await chatPageInfo(current, scope, () => chat.models(), allowedHosts.has(host) ? null : host));
+    }
+    if (route !== "chat") return send(res, 404, { error: "Not found." });
+    if (req.method !== "POST") return send(res, 405, { error: "Method not allowed." }, { allow: "POST" });
+    // A browser can only send JSON cross-site after a CORS preflight, which this server never answers.
+    if (!String(req.headers["content-type"] || "").startsWith("application/json")) return send(res, 415, { error: "Send JSON." });
+    let body;
+    try { body = await readJson(req, MAX_CHAT_BODY_BYTES); } catch (error) { return send(res, 400, { error: `Invalid request body: ${error.message}` }); }
+    const controller = new AbortController();
+    res.on("close", () => controller.abort());
+    let started = false;
+    try {
+      const chosen = current.config.chat.model || (await chat.models().catch(() => []))[0];
+      const events = chat.run({ messages: conversationFrom(body), model: chosen, signal: controller.signal, sessionKey: `page:${scope}:${Date.now()}:${Math.random()}`, scope, answersOnly: true });
+      for await (const event of events) {
+        if (!started) { res.writeHead(200, { "content-type": "application/x-ndjson; charset=utf-8", "cache-control": "no-store", "x-accel-buffering": "no" }); started = true; }
+        res.write(`${JSON.stringify(event)}\n`);
+      }
+      if (!started) res.writeHead(200, { "content-type": "application/x-ndjson; charset=utf-8", "cache-control": "no-store" });
+      res.end(`${JSON.stringify({ type: "done" })}\n`);
+    } catch (error) {
+      if (controller.signal.aborted) return res.end();
+      const safe = error instanceof UserInputError || error instanceof ServiceError;
+      if (!safe) log(`chat page failed: ${error.stack || error.message}`);
+      const message = safe ? error.message : "The chat failed on the server side.";
+      if (!started) return send(res, error instanceof UserInputError ? 400 : 502, { error: message });
+      res.end(`${JSON.stringify({ type: "error", message })}\n`);
+    }
+  }
+
+  /**
    * The chat for other chat apps: GET models and POST chat/completions, in the form of OpenAI's API.
    * The path decides the scope, as for MCP; the model named in the request does not matter.
    */
@@ -199,15 +251,28 @@ export function startHttpServer(arviro, { guard, version, log = () => {}, admin:
       const host = String(req.headers.host || "").toLowerCase();
       if ((loopbackOnly || settings.allowedHosts.length) && !allowedHosts.has(host)) return rpcError(res, 403, "Host not allowed.");
       const origin = req.headers.origin;
-      if (origin && !settings.allowedOrigins.includes(origin) && !(origin.toLowerCase() === `http://${host}` && allowedHosts.has(host))) return rpcError(res, 403, "Origin not allowed.");
+      const ownOrigin = Boolean(origin) && origin.toLowerCase() === `http://${host}`;
+      // The files of the chat page hold nothing of the library, and a browser asks for a page's scripts with its
+      // Origin. They are served at an address the owner has not listed yet, so that the page can say what is missing.
+      const pageFile = settings.chatPage && req.method === "GET" && /^\/(?:public\/)?chat\/(?!api\/)/.test(url.pathname);
+      if (origin && !settings.allowedOrigins.includes(origin) && !(ownOrigin && (allowedHosts.has(host) || pageFile))) return rpcError(res, 403, "Origin not allowed.");
 
       if (req.method === "GET" && url.pathname === "/health") {
-        return send(res, 200, { ok: true, name: SERVER_NAME, version, endpoints: { all: "/mcp", public: "/public/mcp", chat: "/v1", publicChat: "/public/v1", ...(adminAllowed(req) ? { admin: "/admin/" } : {}) } });
+        return send(res, 200, { ok: true, name: SERVER_NAME, version, endpoints: { all: "/mcp", public: "/public/mcp", chat: "/v1", publicChat: "/public/v1", ...(settings.chatPage ? { chatPage: "/chat/", publicChatPage: "/public/chat/" } : {}), ...(adminAllowed(req) ? { admin: "/admin/" } : {}) } });
       }
       if (url.pathname === "/admin/" || url.pathname.startsWith("/admin/")) return handleAdmin(req, res, url);
+      if (settings.chatPage) {
+        for (const [prefix, scope] of [["/chat", "all"], ["/public/chat", "public"]]) {
+          if (url.pathname === prefix) { res.writeHead(302, { location: `${prefix}/` }); return res.end(); }
+          if (url.pathname.startsWith(`${prefix}/`)) return await handleChatPage(req, res, scope, url.pathname.slice(prefix.length + 1));
+        }
+      }
       if (url.pathname === "/" || url.pathname === "/admin") {
-        if (!adminAllowed(req)) return rpcError(res, 404, "Not found. MCP endpoints: /mcp and /public/mcp.");
-        res.writeHead(302, { location: "/admin/" });
+        // The address alone leads the owner, on the computer itself, to the admin page and everyone else to the chat.
+        const local = LOOPBACK_ADDRESSES.has(req.socket.remoteAddress);
+        const page = adminAllowed(req) && (local || !settings.chatPage || url.pathname === "/admin") ? "/admin/" : settings.chatPage && url.pathname === "/" ? "/chat/" : null;
+        if (!page) return rpcError(res, 404, "Not found. MCP endpoints: /mcp and /public/mcp.");
+        res.writeHead(302, { location: page });
         return res.end();
       }
       if (url.pathname.startsWith("/v1/")) return await handleCompletions(req, res, "all", url.pathname.slice("/v1/".length));
@@ -241,6 +306,8 @@ export function startHttpServer(arviro, { guard, version, log = () => {}, admin:
       const { port } = server.address();
       for (const name of ["127.0.0.1", "localhost", "[::1]"]) allowedHosts.add(`${name}:${port}`);
       if (!loopbackOnly && !settings.authToken) log(`warning: listening on ${settings.host} without server.authToken; anyone who can reach this port can search every source`);
+      // A page asks from the address it was opened at, and that address is only accepted when the owner listed it.
+      if (!loopbackOnly && settings.chatPage && !settings.allowedHosts.length) log(`note: other devices can open the chat page, but it can only ask once their address for this computer is in server.allowedHosts (for example "192.168.1.20:${port}" or "my-computer.local:${port}")`);
       const shownHost = settings.host.includes(":") ? `[${settings.host}]` : settings.host;
       resolve({
         url: `http://${shownHost}:${port}`,

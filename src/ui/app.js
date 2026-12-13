@@ -1,20 +1,8 @@
 // The admin page. Talks to /admin/api/ (see src/admin.js); no framework, no external files.
-import { parseMarkdown } from "./markdown.js";
+import { createChatView, el } from "./chatview.js";
 
 const $ = (selector) => document.querySelector(selector);
 const state = { overview: null, token: sessionStorage.getItem("arviro-token") || "", polling: null, folder: null, lastCheck: null };
-
-function el(tag, attributes = {}, children = []) {
-  const node = document.createElement(tag);
-  for (const [key, value] of Object.entries(attributes)) {
-    if (key === "class") node.className = value;
-    else if (key === "text") node.textContent = value;
-    else if (key.startsWith("on")) node.addEventListener(key.slice(2), value);
-    else node.setAttribute(key, value);
-  }
-  for (const child of [].concat(children)) node.append(child);
-  return node;
-}
 
 function toast(message, isError = false) {
   const node = $("#toast");
@@ -152,6 +140,10 @@ function renderConnect(overview) {
     ["Public sources only", `${base}/public/mcp`, server.hasPublicToken ? "Bearer token: server.publicToken" : tokens ? "no token" : ""],
     ["The assistant as a model, all sources", `${base}/v1`, server.hasToken ? "API key: server.authToken" : tokens ? "no key" : ""],
     ["The assistant as a model, public sources only", `${base}/public/v1`, server.hasPublicToken ? "API key: server.publicToken" : tokens ? "no key" : ""],
+    ...(server.chatPage ? [
+      ["The chat page, all sources", `${base}/chat/`, server.hasToken ? "asks for server.authToken" : ""],
+      ["The chat page, public sources only", `${base}/public/chat/`, server.hasPublicToken ? "asks for server.publicToken" : tokens ? "no token" : ""],
+    ] : []),
     ["This page", `${base}/admin/`, "from this computer"],
   ];
   for (const node of document.querySelectorAll(".with-token")) node.classList.toggle("hidden", !tokens);
@@ -304,60 +296,7 @@ async function showFolder(target) {
 }
 
 // Chat
-const chat = { history: [], busy: false, controller: null, modelsLoaded: false };
-
-function addBubble(role, text = "") {
-  const node = el("div", { class: `msg ${role}`, text });
-  $("#chat-messages").append(node);
-  node.scrollIntoView({ block: "end" });
-  return node;
-}
-
-/** DOM nodes for the tree of parseMarkdown; the model's text only ever becomes text nodes. */
-function renderInline(parts) {
-  return parts.map((part) => {
-    if (typeof part === "string") return document.createTextNode(part);
-    if (part.type === "br") return el("br");
-    return el(part.type, {}, renderInline(part.children));
-  });
-}
-
-function renderMarkdown(text) {
-  return parseMarkdown(text).map((block) => {
-    if (block.type === "pre") return el("pre", { text: block.children[0] });
-    if (block.type === "h") return el(`h${Math.min(block.level + 2, 6)}`, {}, renderInline(block.children));
-    if (block.type === "ul" || block.type === "ol") return el(block.type, {}, block.items.map((item) => el("li", {}, renderInline(item))));
-    return el("p", {}, renderInline(block.children));
-  });
-}
-
-/** An assistant bubble shows its text as Markdown; the raw text is kept on the node. */
-function setAnswer(bubble, text) {
-  bubble.dataset.raw = text;
-  bubble.replaceChildren(...renderMarkdown(text));
-}
-
-function addCall(name, args) {
-  const label = name === "search_library" ? `Searched ${args.source || "the library"}: "${args.query || ""}"${args.pathPrefix ? ` in ${args.pathPrefix}` : ""}`
-    : name === "read_document" ? `Read ${args.source || ""}: ${args.path || ""}${args.offset ? ` from ${args.offset}` : ""}` : `${name} ${JSON.stringify(args)}`;
-  const details = el("details", { class: "call" }, [el("summary", { text: label }), el("pre", { text: "…" })]);
-  $("#chat-messages").append(details);
-  details.scrollIntoView({ block: "end" });
-  return details;
-}
-
-/** Under an answer: the documents the model actually opened, and those it only saw in search results. */
-function showSources(bubble, turn) {
-  const name = (item) => `${item.title || item.path}${item.path && item.title ? ` (${item.source}: ${item.path})` : ` (${item.source})`}`;
-  const lines = [];
-  if (turn.read?.length) lines.push(`Read: ${turn.read.map(name).join("; ")}`);
-  if (turn.seen?.length) lines.push(`Seen in search results: ${turn.seen.slice(0, 6).map(name).join("; ")}${turn.seen.length > 6 ? "; …" : ""}`);
-  if (!turn.looked && !turn.read?.length) lines.push("No library lookup in this answer.");
-  if (!lines.length) return;
-  const node = el("div", { class: "msg sources muted" }, lines.map((line) => el("div", { text: line })));
-  if (bubble.isConnected) bubble.after(node);
-  else $("#chat-messages").append(node);
-}
+const chat = { view: null, modelsLoaded: false };
 
 async function loadModels() {
   const select = $("#chat-model");
@@ -375,105 +314,19 @@ async function loadModels() {
   }
 }
 
-async function sendChat() {
+function sendChat() {
   const input = $("#chat-input");
   const text = input.value.trim();
-  if (!text || chat.busy) return;
+  if (!text || chat.view.busy) return;
   const model = $("#chat-model").value;
   if (!model) return toast("Choose a model first.", true);
   localStorage.setItem("arviro-chat-model", model);
   input.value = "";
-  chat.history.push({ role: "user", content: text });
-  addBubble("user", text);
-  chat.busy = true;
-  chat.controller = new AbortController();
-  $("#chat-send").classList.add("hidden");
-  $("#chat-stop").classList.remove("hidden");
-  let bubble = addBubble("assistant");
-  let call = null;
-  let thinking = null;
-  // An answer that goes through the check round: shown dimmed until the final answer replaces it.
-  let draft = null;
-  // A thinking model's reasoning is shown dimmed while it streams, and folded away once the answer starts.
-  const think = (text) => {
-    if (!thinking) {
-      thinking = el("details", { class: "call thinking", open: "" }, [el("summary", { text: "Thinking…" }), el("pre", { text: "" })]);
-      bubble.before(thinking);
-    }
-    thinking.querySelector("pre").textContent += text;
-    thinking.scrollIntoView({ block: "end" });
-  };
-  const doneThinking = () => {
-    if (!thinking) return;
-    thinking.removeAttribute("open");
-    thinking.querySelector("summary").textContent = "Thought";
-    thinking = null;
-  };
-  try {
-    const headers = { "content-type": "application/json" };
-    if (state.token) headers.authorization = `Bearer ${state.token}`;
-    const response = await fetch("/admin/api/chat", { method: "POST", headers, body: JSON.stringify({ messages: chat.history, model }), signal: chat.controller.signal });
-    if (response.status === 401) { $("#token-panel").classList.remove("hidden"); throw new Error("Enter the server token first."); }
-    if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || `The server answered ${response.status}.`);
-    const reader = response.body.getReader();
-    const decoder = new TextDecoder();
-    let buffered = "";
-    const handle = (event) => {
-      if (event.type === "thinking") { think(event.text); }
-      else if (event.type === "token") { doneThinking(); setAnswer(bubble, (bubble.dataset.raw || "") + event.text); bubble.scrollIntoView({ block: "end" }); }
-      else if (event.type === "tool") { doneThinking(); call = addCall(event.name, event.args); }
-      else if (event.type === "toolResult") { if (call) call.querySelector("pre").textContent = event.text; call = null; }
-      else if (event.type === "draft") {
-        doneThinking();
-        draft = { bubble, message: event.message };
-        bubble.classList.add("draft");
-        bubble = addBubble("assistant");
-      }
-      else if (event.type === "message") {
-        chat.history.push(event.message);
-        // The final answer takes the place of the one that was checked.
-        if (draft && event.message.role === "assistant" && !event.message.tool_calls) { draft.bubble.remove(); draft = null; }
-        // A turn that only calls tools has no text; its bubble goes, and a new one follows the tool result.
-        if (event.message.role === "assistant" && !bubble.textContent) bubble.remove();
-        if (event.message.role === "tool") bubble = addBubble("assistant");
-      }
-      else if (event.type === "retry") { setAnswer(bubble, ""); }
-      else if (event.type === "note") { doneThinking(); bubble.before(el("div", { class: "msg note muted", text: event.text })); }
-      else if (event.type === "turn") { showSources(bubble, event); }
-      else if (event.type === "error") { addBubble("error", event.message); }
-    };
-    for (;;) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buffered += decoder.decode(value, { stream: true });
-      let newline;
-      while ((newline = buffered.indexOf("\n")) >= 0) {
-        const line = buffered.slice(0, newline).trim();
-        buffered = buffered.slice(newline + 1);
-        if (line) handle(JSON.parse(line));
-      }
-    }
-    doneThinking();
-    if (!bubble.textContent) bubble.remove();
-  } catch (error) {
-    doneThinking();
-    if (chat.controller.signal.aborted) { if (!bubble.textContent) bubble.textContent = "[stopped]"; }
-    else addBubble("error", error.message);
-  } finally {
-    // Stopped or failed during the check: the answer that was being checked is the answer.
-    if (draft) { draft.bubble.classList.remove("draft"); chat.history.push(draft.message); if (!bubble.textContent || bubble.textContent === "[stopped]") bubble.remove(); }
-    chat.busy = false;
-    chat.controller = null;
-    $("#chat-send").classList.remove("hidden");
-    $("#chat-stop").classList.add("hidden");
-    input.focus();
-  }
-}
-
-function newChat() {
-  if (chat.busy) chat.controller?.abort();
-  chat.history = [];
-  $("#chat-messages").replaceChildren();
+  chat.view.send(text, {
+    url: "/admin/api/chat",
+    headers: () => (state.token ? { authorization: `Bearer ${state.token}` } : {}),
+    body: (messages) => ({ messages, model }),
+  });
 }
 
 /** What a tab asks the server for by itself, when it does not have it yet. */
@@ -494,8 +347,17 @@ function init() {
   $("#chat-input").addEventListener("keydown", (event) => {
     if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); sendChat(); }
   });
-  $("#chat-stop").addEventListener("click", () => chat.controller?.abort());
-  $("#chat-new").addEventListener("click", newChat);
+  chat.view = createChatView({
+    list: $("#chat-messages"),
+    onBusy: (busy) => {
+      $("#chat-send").classList.toggle("hidden", busy);
+      $("#chat-stop").classList.toggle("hidden", !busy);
+      if (!busy) $("#chat-input").focus();
+    },
+    onUnauthorized: () => $("#token-panel").classList.remove("hidden"),
+  });
+  $("#chat-stop").addEventListener("click", () => chat.view.stop());
+  $("#chat-new").addEventListener("click", () => chat.view.reset());
   $("#chat-model").addEventListener("change", () => localStorage.setItem("arviro-chat-model", $("#chat-model").value));
   $("#token-form").addEventListener("submit", (event) => {
     event.preventDefault();
