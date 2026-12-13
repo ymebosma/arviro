@@ -133,6 +133,13 @@ test("only article links of the source's own books can be read", async () => {
   await assert.rejects(arviro.read({ source: "wikipedia", path: `/kiwix/content/${WIKIPEDIA_BOOK}/Does_not_exist` }), /does not exist/);
 });
 
+test("a PDF or picture inside a book is refused in words, not returned as bytes", async () => {
+  const pdf = arviro.read({ source: "wikipedia", path: `/kiwix/content/${WIKIPEDIA_BOOK}/manuals/first-aid.pdf` });
+  await assert.rejects(pdf, (error) => error instanceof UserInputError && /^This is a PDF file inside the book, not an article, and cannot be read here\. Use another result of search_library\.$/.test(error.message));
+  const picture = arviro.read({ source: "wikipedia", path: `/kiwix/content/${WIKIPEDIA_BOOK}/pictures/splint.png` });
+  await assert.rejects(picture, (error) => error instanceof UserInputError && /^This is a file inside the book, not an article/.test(error.message));
+});
+
 test("a question with many names leads to a bounded number of searches", async () => {
   const before = fake.requests.length;
   const names = Array.from({ length: 60 }, (_, index) => `Naam${String.fromCharCode(65 + (index % 26))}${index}`).join(" ");

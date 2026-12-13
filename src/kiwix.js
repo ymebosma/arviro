@@ -221,6 +221,12 @@ export function createKiwix({ kiwix, binary, log = () => {}, fetchImpl = fetch, 
     const response = await fetchImpl(url, { signal: AbortSignal.timeout(30_000) });
     if (response.status === 404) throw new UserInputError(`This article does not exist. Use a link returned by ${TOOL_SEARCH}.`);
     if (!response.ok) throw new ServiceError("The article could not be read.");
+    // A book can hold other files than articles (PDF files behind a list, pictures). Their bytes are not text.
+    const type = (response.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
+    if (type && !type.startsWith("text/") && type !== "application/xhtml+xml") {
+      await response.body?.cancel().catch(() => {});
+      throw new UserInputError(`This is ${type === "application/pdf" ? "a PDF file" : "a file"} inside the book, not an article, and cannot be read here. Use another result of ${TOOL_SEARCH}.`);
+    }
     const html = await response.text();
     const title = stripTags(elementText(html, "title") || "") || decodedPath.split("/").at(-1);
     const lines = articleLines(html);

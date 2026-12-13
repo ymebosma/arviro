@@ -13,6 +13,9 @@ const USER_AGENT = "arviro-admin (https://github.com/ymebosma/arviro)";
  * `practical` marks know-how for when there is no internet (repair, medicine, water, food, power). Most of it
  * exists in English only, so those entries are also offered next to another language's own.
  * `size` is roughly what the book takes on disk, so that the owner knows before adding it.
+ * A book belongs here only when the assistant can use it: its content is pages (HTML) that kiwix-serve finds.
+ * A collection of PDF files behind a list of titles (the zimgit libraries, some copies of websites) is not:
+ * the search finds nothing in it. Try a book with `arviro search` before it goes in this list.
  */
 export const CURATED = Object.freeze([
   { kind: "zim", language: "eng", name: "wikipedia_en_all_mini", title: "Wikipedia, English, introductions only", note: "The first part of every article; the smallest edition." },
@@ -22,10 +25,7 @@ export const CURATED = Object.freeze([
   { kind: "zim", language: "eng", practical: true, name: "ifixit_en_all", size: "3.5 GB", title: "iFixit, English", note: "Repair guides for phones, computers, appliances and vehicles." },
   { kind: "zim", language: "eng", practical: true, name: "mdwiki_en_all_maxi", size: "2 GB", title: "MDWiki, English", note: "A medical encyclopedia, checked by clinicians." },
   { kind: "zim", language: "eng", practical: true, name: "nhs.uk_en_medicines", size: "15 MB", title: "NHS Medicines A to Z", note: "What a medicine is for, how to take it and its side effects." },
-  { kind: "zim", language: "eng", practical: true, name: "irp.fas.org_en_military-medicine", size: "60 MB", title: "Military Medicine", note: "Field manuals on first aid and care far from a hospital." },
   { kind: "zim", language: "eng", practical: true, name: "ready.gov_en_all", size: "2 GB", title: "Ready.gov", note: "Preparing for and getting through emergencies (United States)." },
-  { kind: "zim", language: "eng", practical: true, name: "zimgit-post-disaster_en", size: "600 MB", title: "Post Disaster Resource Library", note: "Shelter, water, sanitation and health after a disaster." },
-  { kind: "zim", language: "eng", practical: true, name: "zimgit-water_en", size: "20 MB", title: "Water Treatment Library", note: "Making water safe to drink." },
   { kind: "zim", language: "eng", practical: true, name: "appropedia_en_all_maxi", size: "600 MB", title: "Appropedia", note: "Appropriate technology: building, growing food, water and energy with simple means." },
   { kind: "zim", language: "eng", practical: true, name: "energypedia_en_all_nopic", size: "700 MB", title: "Energypedia", note: "Solar power, cooking energy and electricity off the grid." },
   { kind: "zim", language: "eng", practical: true, name: "wikibooks_en_all_nopic", size: "3.5 GB", title: "Wikibooks, English", note: "Textbooks and manuals, a cookbook among them." },
@@ -37,7 +37,7 @@ export const CURATED = Object.freeze([
   { kind: "zim", language: "nld", name: "wikipedia_nl_all_nopic", title: "Wikipedia, Dutch, without pictures", note: "General knowledge, people, places. The smallest complete edition." },
   { kind: "zim", language: "nld", name: "wikipedia_nl_all_maxi", title: "Wikipedia, Dutch, with pictures", note: "The same articles, with images; much larger." },
   { kind: "zim", language: "nld", name: "wikivoyage_nl_all_maxi", title: "Wikivoyage, Dutch", note: "Travel guides." },
-  { kind: "zim", language: "nld", name: "wiktionary_nl_all_maxi", title: "Wiktionary, Dutch", note: "Dictionary." },
+  { kind: "zim", language: "nld", name: "wiktionary_nl_all_nopic", title: "Wiktionary, Dutch", note: "Dictionary." },
   { kind: "zim", language: "nld", practical: true, name: "ifixit_nl_all", size: "3.5 GB", title: "iFixit, Dutch", note: "Repair guides for phones, computers, appliances and vehicles." },
   { kind: "zim", language: "nld", practical: true, name: "wikibooks_nl_all_maxi", size: "250 MB", title: "Wikibooks, Dutch", note: "Textbooks and manuals, a cookbook among them." },
   { kind: "zim", language: "deu", name: "wikipedia_de_all_nopic", title: "Wikipedia, German, without pictures", note: "General knowledge, people, places." },
@@ -76,9 +76,11 @@ export function curatedFor(kind, language = "") {
 const text = (xml, name) => decodeEntities(xmlElements(xml, name)[0]?.body ?? "").trim() || null;
 
 /**
- * Books in a Kiwix OPDS feed: { name, title, summary, language, flavour, bytes, edition }.
+ * Books in a Kiwix OPDS feed: { name, title, summary, language, flavour, bytes, edition, articles }.
  * `name` is the series of the file ("wikipedia_nl_all_nopic"), which is what library.downloads needs;
- * the catalogue's own `<name>` leaves the flavour out.
+ * the catalogue's own `<name>` leaves the flavour out. `articles` is the number of pages the assistant can search
+ * and read; a large book with a handful of pages holds files instead (PDF, video). The catalogue's `_ftindex` tag
+ * does not tell: iFixit is marked "no" and can be searched, a list of PDF files is marked "yes".
  */
 export function parseCatalogueFeed(xml, base = "https://library.kiwix.org/") {
   return xmlElements(xml, "entry").map((entry) => {
@@ -92,6 +94,7 @@ export function parseCatalogueFeed(xml, base = "https://library.kiwix.org/") {
       flavour: text(entry.body, "flavour"),
       bytes: acquisition.bytes,
       edition: acquisition.file.match(/_(\d{4}-\d{2}(?:-\d{2})?)[a-z]?\.zim$/)?.[1] || null,
+      articles: /^\d{1,12}$/.test(text(entry.body, "articleCount") || "") ? Number(text(entry.body, "articleCount")) : null,
     };
   }).filter(Boolean);
 }

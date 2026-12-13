@@ -403,6 +403,13 @@ test("the catalogue offers curated entries and search results", async () => {
   assert.equal(feed[0].title, "Wikipedia");
   assert.equal(feed[0].language, "nld");
   assert.equal(feed[0].flavour, "maxi");
+  // The number of pages goes to the page, which warns for a large book with a handful of pages (PDF files behind a list).
+  assert.deepEqual(feed.map((book) => book.articles), [3078764, 3078764]);
+  assert.equal(zim.body.results[0].articles, 3078764);
+  assert.equal(parseCatalogueFeed(remote.catalogFeed("https://download.example").replaceAll(/<articleCount>.*<\/articleCount>/g, ""))[0].articles, null, "an entry without a count gets no warning");
+  assert.equal(parseCatalogueFeed(remote.catalogFeed("https://download.example").replaceAll(/<articleCount>.*<\/articleCount>/g, "<articleCount>many</articleCount>"))[0].articles, null);
+  // The starting list holds no book that is known to be a collection of PDF files behind a list: nothing in it can be found.
+  assert.ok(!CURATED.some((item) => /^zimgit-|military-medicine/.test(item.name || "")));
   assert.equal(regionIdFor("europe/great-britain"), "great-britain");
   assert.deepEqual(parseGeofabrikIndex({ features: [{ properties: { id: "a", urls: { pbf: "u" } } }, { properties: {} }] }), [{ id: "a", name: "a", parent: null, url: "u" }]);
   assert.deepEqual(CURATED_LANGUAGES, ["eng", "nld", "deu", "fra"]);

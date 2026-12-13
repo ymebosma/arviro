@@ -240,6 +240,9 @@ const removeSource = (id) => { if (confirm(`Remove the source "${id}" from the c
 const removeDownload = (id) => { if (confirm(`Stop updating "${id}"? The files already downloaded stay where they are.`)) change("downloads/remove", { id }); };
 
 // Catalogue
+/** A book of more than a megabyte per page holds files (PDF, video) rather than pages the assistant can use. */
+const mostlyFiles = (book) => book.articles != null && book.bytes > 0 && book.bytes / Math.max(book.articles, 1) > 1_000_000;
+
 async function searchCatalogue() {
   const kind = $("#catalogue-kind").value;
   const query = $("#catalogue-query").value;
@@ -255,9 +258,9 @@ async function searchCatalogue() {
   }
   const present = new Set(state.overview.downloads.map((item) => item.id));
   const rows = [];
-  const addRow = (title, note, id, body) => rows.push(el("tr", {}, [
+  const addRow = (title, note, id, body, warning = "") => rows.push(el("tr", {}, [
     labelCell(el("b", { text: title })),
-    el("td", { class: "detail" }, [el("div", { text: note })]),
+    el("td", { class: "detail" }, [el("div", { text: note }), warning ? el("div", { class: "bad", text: warning }) : ""]),
     el("td", {}, present.has(id) ? el("span", { class: "muted", text: "in the list" }) : el("button", { class: "small", type: "button", onclick: () => change("downloads", body) }, "Add")),
   ]));
   const searched = Boolean(query.trim());
@@ -273,7 +276,7 @@ async function searchCatalogue() {
       addRow(item.title, item.kind === "zim" ? [item.name, item.size ? `about ${item.size}` : null, item.note].filter(Boolean).join(" · ") : item.url, item.kind === "zim" ? item.name : item.id, item.kind === "zim" ? { zim: item.name } : { map: item.id, url: item.url });
     }
   }
-  if (kind === "zim") for (const book of data.results) addRow(book.title || book.name, [book.name, book.language, book.flavour, book.edition, bytes(book.bytes), book.summary].filter(Boolean).join(" · "), book.name, { zim: book.name });
+  if (kind === "zim") for (const book of data.results) addRow(book.title || book.name, [book.name, book.language, book.flavour, book.edition, bytes(book.bytes), book.summary].filter(Boolean).join(" · "), book.name, { zim: book.name }, mostlyFiles(book) ? `Only ${book.articles} ${book.articles === 1 ? "page" : "pages"} in ${bytes(book.bytes)}: the rest is files such as PDF or video, which the assistant cannot search or read.` : "");
   else for (const region of data.results) addRow(region.name, `${region.id} · ${region.url}`, region.suggestedId, { map: region.suggestedId, url: region.url });
   $("#catalogue tbody").replaceChildren(...rows);
   const languageName = $("#catalogue-lang").selectedOptions[0]?.textContent || "your language";
