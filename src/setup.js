@@ -197,7 +197,7 @@ export async function checkEnvironment(config, status, { fetchImpl = fetch, plat
   if (config.web?.managed) {
     const installed = searxngInstalled(config.web.dir, platform);
     check("web", "web search (SearXNG)", Boolean(installed),
-      installed ? `Arviro's own, SearXNG ${installed.commit.slice(0, 7)} with Python ${installed.python}; it runs on port ${config.web.port} of this computer while the server runs` : "not installed yet",
+      installed ? `Arviro's own, SearXNG ${installed.commit.slice(0, 7)} with Python ${installed.python}; the server starts it on port ${config.web.port} of this computer` : "not installed yet",
       installed ? {} : { advice: { text: "Let Arviro install its web search service (SearXNG, about 160 MB; it needs Python 3.10 to 3.13, or uv). Until then a conversation with the web switched on is answered from the library.", command: "arviro setup" }, fix: "searxng" });
   } else if (config.web?.search) {
     let answer = null;

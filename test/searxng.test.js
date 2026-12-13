@@ -6,10 +6,10 @@ import os from "node:os";
 import path from "node:path";
 import test, { after } from "node:test";
 import { createArviro } from "../src/arviro.js";
-import { normalizeConfig } from "../src/config.js";
+import { loadConfig, normalizeConfig } from "../src/config.js";
 import { createGuard } from "../src/guard.js";
 import { startHttpServer } from "../src/http.js";
-import { createSearxng, findPython, installSearxng, SEARXNG_COMMIT, searxngInstalled, searxngPaths, searxngSettings } from "../src/searxng.js";
+import { createSearxng, findPython, installSearxng, locateProgram, SEARXNG_COMMIT, searxngInstalled, searxngPaths, searxngSettings } from "../src/searxng.js";
 import { checkEnvironment } from "../src/setup.js";
 import { ServiceError } from "../src/text.js";
 import { createWeb } from "../src/web.js";
@@ -53,7 +53,9 @@ http.createServer((req, res) => {
  */
 function tools({ pythons = { "python3.13": "3.13" }, uv = false, pipFails = false } = {}) {
   const calls = [];
+  const commands = [];
   const spawnImpl = (command, args, options = {}) => {
+    commands.push(command);
     calls.push([path.basename(command), ...args].join(" "));
     const name = path.basename(command);
     if (name === "tar") return spawn("tar", args, options);
@@ -70,7 +72,7 @@ function tools({ pythons = { "python3.13": "3.13" }, uv = false, pipFails = fals
     if (args[0] === "-m" && args[1] === "searx.webapp") return node(WEBAPP, [], options);
     return node("process.exit(2)", [], options);
   };
-  return { spawnImpl, calls };
+  return { spawnImpl, calls, commands };
 }
 
 /** An archive as GitHub serves one for a commit: one folder with the source in it. */
@@ -91,13 +93,41 @@ function downloads(bytes, status = 200) {
 }
 const freePort = () => new Promise((resolve) => { const probe = net.createServer().listen(0, "127.0.0.1", () => { const port = probe.address().port; probe.close(() => resolve(port)); }); });
 const folder = (name) => path.join(root, name, "searxng");
+// The stand-ins are known by their names alone; the real search for a program on the computer has its own test.
+const locate = (name) => name;
 
 test("findPython takes a Python that SearXNG runs on, and no other", async () => {
-  assert.deepEqual(await findPython({ spawnImpl: tools({ pythons: { "python3.12": "3.12", python3: "3.9" } }).spawnImpl }), { command: "python3.12", version: "3.12" });
-  assert.deepEqual(await findPython({ spawnImpl: tools({ pythons: { python3: "3.11" } }).spawnImpl }), { command: "python3", version: "3.11" });
+  assert.deepEqual(await findPython({ locate, spawnImpl: tools({ pythons: { "python3.12": "3.12", python3: "3.9" } }).spawnImpl }), { command: "python3.12", version: "3.12" });
+  assert.deepEqual(await findPython({ locate, spawnImpl: tools({ pythons: { python3: "3.11" } }).spawnImpl }), { command: "python3", version: "3.11" });
   // Too new, too old, or not a Python at all.
-  assert.equal(await findPython({ spawnImpl: tools({ pythons: { python3: "3.15", python: "3.9", "python3.10": "2.7" } }).spawnImpl }), null);
-  assert.equal(await findPython({ spawnImpl: tools({ pythons: {} }).spawnImpl }), null);
+  assert.equal(await findPython({ locate, spawnImpl: tools({ pythons: { python3: "3.15", python: "3.9", "python3.10": "2.7" } }).spawnImpl }), null);
+  assert.equal(await findPython({ locate, spawnImpl: tools({ pythons: {} }).spawnImpl }), null);
+});
+
+test("programs are found where a server started by launchd or systemd does not look", async () => {
+  // Such a server has a short PATH. Homebrew's folders and the user's own are looked in as well.
+  const bin = path.join(root, "homebrew", "bin");
+  fs.mkdirSync(bin, { recursive: true });
+  fs.writeFileSync(path.join(bin, "uv"), "#!/bin/sh\n", { mode: 0o755 });
+  fs.writeFileSync(path.join(bin, "not-a-program"), "text");
+  const path0 = process.env.PATH;
+  process.env.PATH = "/usr/bin:/bin";
+  try {
+    const { findExecutable } = await import("../src/config.js");
+    assert.equal(findExecutable("uv", [bin]) === path.join(bin, "uv") || findExecutable("uv", [bin]).endsWith("/uv"), true);
+    assert.equal(findExecutable("not-a-program", [bin]), null, "a file that cannot be run is not a program");
+    assert.equal(locateProgram("no-such-program-anywhere"), null);
+    assert.equal(locateProgram("python", "win32"), "python", "on Windows the name is left to the system");
+  } finally {
+    process.env.PATH = path0;
+  }
+  // The install runs uv and Python by the place they were found at, not by their names.
+  const found = { "python3.13": null, "python3.12": null, "python3.11": null, "python3.10": null, python3: "/usr/bin/python3", python: null, uv: "/opt/homebrew/bin/uv" };
+  const { spawnImpl, commands, calls } = tools({ pythons: { python3: "3.9" }, uv: true });
+  await installSearxng({ dir: folder("located"), fetchImpl: downloads(archive()).fetchImpl, spawnImpl, locate: (name) => found[name] });
+  assert.deepEqual(commands.slice(0, 3), ["/usr/bin/python3", "/opt/homebrew/bin/uv", "tar"]);
+  assert.ok(calls.includes(`uv venv --python 3.13 --seed ${searxngPaths(folder("located")).venv}`));
+  assert.equal(commands[calls.indexOf(`uv venv --python 3.13 --seed ${searxngPaths(folder("located")).venv}`)], "/opt/homebrew/bin/uv");
 });
 
 test("the settings Arviro writes: SearXNG's defaults, JSON answers, a key of its own", () => {
@@ -117,7 +147,7 @@ test("install: the source, a Python environment, the packages, the settings, and
   const { fetchImpl, asked } = downloads(archive());
   const lines = [];
   assert.equal(searxngInstalled(dir), null);
-  const result = await installSearxng({ dir, fetchImpl, spawnImpl, log: (line) => lines.push(line) });
+  const result = await installSearxng({ locate, dir, fetchImpl, spawnImpl, log: (line) => lines.push(line) });
   assert.deepEqual(result, { commit: SEARXNG_COMMIT, python: "3.13", changed: true });
   assert.deepEqual(asked, [`https://github.com/searxng/searxng/archive/${SEARXNG_COMMIT}.tar.gz`]);
   assert.ok(fs.existsSync(path.join(paths.source, "searx", "webapp.py")), "the source without the archive's top folder");
@@ -131,7 +161,7 @@ test("install: the source, a Python environment, the packages, the settings, and
   assert.deepEqual(lines, [
     "downloading SearXNG",
     "making a Python environment with python3.13 (3.13)",
-    "installing the Python packages of SearXNG (this takes a few minutes the first time)",
+    "installing the Python packages of SearXNG (the first time this can take a few minutes)",
     "1 Python package installed",
     `installed SearXNG ${SEARXNG_COMMIT.slice(0, 7)} with Python 3.13 in ${dir}`,
   ]);
@@ -139,13 +169,13 @@ test("install: the source, a Python environment, the packages, the settings, and
   // Installed already: nothing is fetched or run again.
   const again = downloads(archive());
   const second = tools();
-  assert.equal((await installSearxng({ dir, fetchImpl: again.fetchImpl, spawnImpl: second.spawnImpl })).changed, false);
+  assert.equal((await installSearxng({ locate, dir, fetchImpl: again.fetchImpl, spawnImpl: second.spawnImpl })).changed, false);
   assert.deepEqual(again.asked, []);
   assert.deepEqual(second.calls, []);
 
   // Another commit (a later Arviro): the source and the packages are renewed, the owner's settings stay.
   fs.appendFileSync(paths.settings, "# a line of the owner\n");
-  const later = await installSearxng({ dir, fetchImpl: downloads(archive()).fetchImpl, spawnImpl: tools().spawnImpl, commit: "f".repeat(40), archiveUrl: "https://example.org/later.tar.gz" });
+  const later = await installSearxng({ locate, dir, fetchImpl: downloads(archive()).fetchImpl, spawnImpl: tools().spawnImpl, commit: "f".repeat(40), archiveUrl: "https://example.org/later.tar.gz" });
   assert.equal(later.changed, true);
   assert.equal(searxngInstalled(dir).commit, "f".repeat(40));
   assert.match(fs.readFileSync(paths.settings, "utf8"), /# a line of the owner/);
@@ -155,14 +185,15 @@ test("install without a fitting Python: uv fetches one, and without uv the owner
   const dir = folder("uv");
   const withUv = tools({ pythons: { python3: "3.15" }, uv: true });
   const lines = [];
-  const result = await installSearxng({ dir, fetchImpl: downloads(archive()).fetchImpl, spawnImpl: withUv.spawnImpl, log: (line) => lines.push(line) });
+  const result = await installSearxng({ locate, dir, fetchImpl: downloads(archive()).fetchImpl, spawnImpl: withUv.spawnImpl, log: (line) => lines.push(line) });
   assert.equal(result.changed, true);
   assert.ok(withUv.calls.includes(`uv venv --python 3.13 --seed ${searxngPaths(dir).venv}`));
   assert.ok(lines.includes("making a Python environment with uv (Python 3.13)"));
+  assert.ok(!lines.some((line) => /uv 0\.9|Activate/.test(line)), "what uv prints is not the job's to show");
 
   const none = downloads(archive());
-  await assert.rejects(installSearxng({ dir: folder("no-python"), fetchImpl: none.fetchImpl, spawnImpl: tools({ pythons: { python3: "3.15" } }).spawnImpl, platform: "darwin" }),
-    (error) => error instanceof ServiceError && /needs Python 3\.10 to 3\.13, and none was found on this computer \(brew install python@3\.13; or install uv/.test(error.message));
+  await assert.rejects(installSearxng({ locate, dir: folder("no-python"), fetchImpl: none.fetchImpl, spawnImpl: tools({ pythons: { python3: "3.15" } }).spawnImpl, platform: "darwin" }),
+    (error) => error instanceof ServiceError && /needs Python 3\.10 to 3\.13, and none was found on this computer, nor uv to fetch one \(brew install python@3\.13; or install uv\)/.test(error.message));
   assert.deepEqual(none.asked, [], "nothing is downloaded for an install that cannot be finished");
   assert.equal(searxngInstalled(folder("no-python")), null);
 });
@@ -171,7 +202,7 @@ test("an install that fails leaves nothing that counts as installed", async () =
   const failed = async (name, options, pattern) => {
     const dir = folder(name);
     const lines = [];
-    await assert.rejects(installSearxng({ dir, log: (line) => lines.push(line), ...options }), (error) => error instanceof ServiceError && pattern.test(error.message) && !error.message.includes(root), name);
+    await assert.rejects(installSearxng({ locate, dir, log: (line) => lines.push(line), ...options }), (error) => error instanceof ServiceError && pattern.test(error.message) && !error.message.includes(root), name);
     assert.equal(searxngInstalled(dir), null, name);
     return lines;
   };
@@ -187,7 +218,7 @@ test("an install that fails leaves nothing that counts as installed", async () =
 test("the service: started when asked, reused while it runs, stopped with the application", async () => {
   const dir = folder("service");
   await assert.rejects(createSearxng({ dir, port: await freePort(), spawnImpl: tools().spawnImpl }).ensure(), (error) => error instanceof ServiceError && /not installed yet/.test(error.message));
-  await installSearxng({ dir, fetchImpl: downloads(archive()).fetchImpl, spawnImpl: tools().spawnImpl });
+  await installSearxng({ locate, dir, fetchImpl: downloads(archive()).fetchImpl, spawnImpl: tools().spawnImpl });
   const port = await freePort();
   const { spawnImpl, calls } = tools();
   const lines = [];
@@ -217,7 +248,7 @@ test("the web through Arviro's own service: started by the first search, and in 
   const port = await freePort();
   const config = fixtureConfig(fixture, { web: { search: "searxng", port } });
   assert.equal(config.web.managed, true);
-  await installSearxng({ dir: config.web.dir, fetchImpl: downloads(archive()).fetchImpl, spawnImpl: tools().spawnImpl });
+  await installSearxng({ locate, dir: config.web.dir, fetchImpl: downloads(archive()).fetchImpl, spawnImpl: tools().spawnImpl });
   // The application makes its own service; here with the stand-in programs.
   const service = createSearxng({ dir: config.web.dir, port, spawnImpl: tools().spawnImpl });
   const arviro = createArviro(config, { web: createWeb({ web: config.web, service }) });
@@ -264,7 +295,10 @@ test("settings: Arviro's own service without web.url, the owner's with it", () =
 test("the environment check and the admin page's job for Arviro's own service", async () => {
   const bare = makeBare();
   const status = { index: { exists: false }, sources: [] };
-  const config = fixtureConfig(bare, { web: { search: "searxng", port: await freePort() }, server: { port: 0 } });
+  // The admin page reloads the configuration from its file after the install, so this server starts from a file.
+  const configPath = path.join(bare.root, "searxng-config.json");
+  fs.writeFileSync(configPath, JSON.stringify({ dataDir: path.join(bare.root, "searxng-data"), sources: { library: { path: bare.library, description: "Test library" } }, kiwix: { zimDir: path.join(bare.root, "no-zim") }, embedding: { provider: "none" }, server: { port: 0 }, web: { search: "searxng", port: await freePort() }, library: { keepAwake: false } }));
+  const config = loadConfig(configPath);
   const line = async () => (await checkEnvironment(config, status, { platform: "linux" })).find((check) => check.id === "web");
   const before = await line();
   assert.deepEqual([before.ok, before.detail, before.fix], [false, "not installed yet", "searxng"]);
@@ -272,7 +306,7 @@ test("the environment check and the admin page's job for Arviro's own service", 
 
   const application = createArviro(config);
   const { fetchImpl, asked } = downloads(archive());
-  const server = await startHttpServer(application, { guard: createGuard(), version: "9.9.9", admin: { configPath: path.join(bare.root, "config.json"), searxng: { spawnImpl: tools().spawnImpl, fetchImpl } } });
+  const server = await startHttpServer(application, { guard: createGuard(), version: "9.9.9", admin: { configPath, searxng: { spawnImpl: tools().spawnImpl, fetchImpl, locate } } });
   try {
     const post = (body) => fetch(`${server.url}/admin/api/jobs`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
     assert.equal((await post({ job: "searxng" })).status, 202);
@@ -283,7 +317,15 @@ test("the environment check and the admin page's job for Arviro's own service", 
     assert.equal(asked.length, 1);
     const afterwards = await line();
     assert.equal(afterwards.ok, true);
-    assert.match(afterwards.detail, new RegExp(`^Arviro's own, SearXNG ${SEARXNG_COMMIT.slice(0, 7)} with Python 3\\.13; it runs on port \\d+ of this computer while the server runs$`));
+    assert.match(afterwards.detail, new RegExp(`^Arviro's own, SearXNG ${SEARXNG_COMMIT.slice(0, 7)} with Python 3\\.13; the server starts it on port \\d+ of this computer$`));
+    assert.ok(job.lines.some((entry) => /the web search service is starting/.test(entry)), JSON.stringify(job.lines));
+    // The running server starts the service right after the install, without waiting for a search.
+    let up = false;
+    for (let attempt = 0; attempt < 60 && !up; attempt += 1) {
+      up = await fetch(`http://127.0.0.1:${config.web.port}/healthz`).then((response) => response.ok, () => false);
+      if (!up) await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    assert.equal(up, true);
   } finally {
     await server.close();
     server.current().close();

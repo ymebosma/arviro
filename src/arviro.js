@@ -62,12 +62,13 @@ export function inferPrefix(routes, query) {
 
 /**
  * @param {object} config  normalized configuration (see config.js)
- * @param {object} [overrides]  embedder, kiwix and web can be replaced in tests
+ * @param {object} [overrides]  embedder, kiwix and web can be replaced in tests; `searxngSpawn` starts the web
+ *   search service of Arviro's own in place of the real program
  */
-export function createArviro(config, { embedder = createEmbedder(config.embedding), kiwix = null, web = null, log = () => {} } = {}) {
+export function createArviro(config, { embedder = createEmbedder(config.embedding), kiwix = null, web = null, searxngSpawn = undefined, log = () => {} } = {}) {
   const kiwixService = kiwix || createKiwix({ kiwix: config.kiwix, binary: config.tools.kiwixServe, log });
   // The search service of Arviro's own, when the owner has the web on and no service of his own (web.managed).
-  const searxng = config.web.managed ? createSearxng({ dir: config.web.dir, port: config.web.port, log }) : null;
+  const searxng = config.web.managed ? createSearxng({ dir: config.web.dir, port: config.web.port, log, ...(searxngSpawn ? { spawnImpl: searxngSpawn } : {}) }) : null;
   const webService = web || createWeb({ web: config.web, service: searxng, log });
   // The web as a source: not one of the library, and only for a conversation whose reader asked for it.
   const webSource = Object.freeze({ id: WEB_SOURCE, type: "web", private: false, description: "The internet, through a web search. Not part of the library: use it when the library does not have the answer or the question is about something recent." });
