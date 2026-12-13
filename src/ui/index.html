@@ -151,10 +151,10 @@
         <h3>Open WebUI</h3>
         <ol>
           <li>As admin, open <b>Settings → Integrations → External Tool Servers</b> and press <b>+</b>.</li>
-          <li>Type <b>MCP (Streamable HTTP)</b>, URL as in the table above, ID <code>arviro</code>; with a token, Auth <b>Bearer</b>.</li>
+          <li>Type <b>MCP (Streamable HTTP)</b>, URL as in the table above, ID <code>arviro</code><span class="with-token hidden">; with a token, Auth <b>Bearer</b></span>.</li>
           <li>In a chat, switch the tool on with the integrations button, or tick it in a model under <b>Workspace → Models</b>.</li>
         </ol>
-        <p>Or the assistant as a model: as admin, open <b>Settings → Connections</b>, switch <b>OpenAI API</b> on and add a connection with a URL from the table above that ends in <code>/v1</code>; with a token, that token is the API key. The model then needs no tool server and no system prompt in Open WebUI.</p>
+        <p>Or the assistant as a model: as admin, open <b>Settings → Connections</b>, switch <b>OpenAI API</b> on and add a connection with a URL from the table above that ends in <code>/v1</code><span class="with-token hidden">; with a token, that token is the API key</span>. The model then needs no tool server and no system prompt in Open WebUI.</p>
         <h3>Clients that start the server themselves</h3>
         <pre id="stdio-snippet"></pre>
       </div>

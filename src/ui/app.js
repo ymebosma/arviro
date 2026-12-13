@@ -145,13 +145,16 @@ function renderConnect(overview) {
   const { server } = overview.config;
   const host = server.host === "0.0.0.0" || server.host === "::" ? location.hostname : server.host;
   const base = `http://${host.includes(":") ? `[${host}]` : host}:${server.port}`;
+  // Tokens are an option. Without one, the page says nothing about them.
+  const tokens = server.hasToken || server.hasPublicToken;
   const rows = [
-    ["All sources", `${base}/mcp`, server.hasToken ? "Bearer token: server.authToken" : "no token"],
-    ["Public sources only", `${base}/public/mcp`, server.hasPublicToken ? "Bearer token: server.publicToken" : "no token"],
-    ["The assistant as a model, all sources", `${base}/v1`, server.hasToken ? "API key: server.authToken" : "no key"],
-    ["The assistant as a model, public sources only", `${base}/public/v1`, server.hasPublicToken ? "API key: server.publicToken" : "no key"],
+    ["All sources", `${base}/mcp`, server.hasToken ? "Bearer token: server.authToken" : tokens ? "no token" : ""],
+    ["Public sources only", `${base}/public/mcp`, server.hasPublicToken ? "Bearer token: server.publicToken" : tokens ? "no token" : ""],
+    ["The assistant as a model, all sources", `${base}/v1`, server.hasToken ? "API key: server.authToken" : tokens ? "no key" : ""],
+    ["The assistant as a model, public sources only", `${base}/public/v1`, server.hasPublicToken ? "API key: server.publicToken" : tokens ? "no key" : ""],
     ["This page", `${base}/admin/`, "from this computer"],
   ];
+  for (const node of document.querySelectorAll(".with-token")) node.classList.toggle("hidden", !tokens);
   $("#connect tbody").replaceChildren(...rows.map(([label, url, note]) => el("tr", {}, [
     labelCell(label),
     el("td", { class: "detail" }, [el("code", { text: url }), " ", copyButton(url)]),
