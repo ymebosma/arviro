@@ -16,6 +16,7 @@ const TEXTS = {
     empty: "No earlier conversations on this device.", kept: "Earlier conversations are kept on this device only.", tokenText: "This server asks for a token.", useToken: "Use token", unreachable: "The server does not answer.",
     unlisted: (address) => `Questions cannot be asked from this address yet. The owner adds "${address}" to server.allowedHosts in the configuration of Arviro.`,
     hello: (name) => `Ask a question; ${name} looks it up in the library.`,
+    web: "Also search the internet", webNote: "The questions of this conversation also go to a search service on the internet.",
     labels: {},
   },
   nl: {
@@ -23,9 +24,11 @@ const TEXTS = {
     empty: "Nog geen eerdere gesprekken op dit apparaat.", kept: "Eerdere gesprekken worden alleen op dit apparaat bewaard.", tokenText: "Deze server vraagt om een token.", useToken: "Gebruik token", unreachable: "De server antwoordt niet.",
     unlisted: (address) => `Vanaf dit adres kunnen nog geen vragen worden gesteld. De eigenaar zet "${address}" in server.allowedHosts in de configuratie van Arviro.`,
     hello: (name) => `Stel een vraag; ${name} zoekt het op in de bibliotheek.`,
+    web: "Ook op internet zoeken", webNote: "De vragen van dit gesprek gaan ook naar een zoekdienst op internet.",
     labels: {
       thinking: "Denkt na…", thought: "Nagedacht", working: "Bezig…", stopped: "[gestopt]",
-      searched: (source, query) => `Gezocht in ${source || "de bibliotheek"}: "${query}"`, read: (source, path) => `Gelezen in ${source}: ${path}`,
+      searched: (source, query) => (source === "web" ? `Op internet gezocht: "${query}"` : `Gezocht in ${source || "de bibliotheek"}: "${query}"`),
+      read: (source, path) => (source === "web" ? `Op internet gelezen: ${path}` : `Gelezen in ${source}: ${path}`),
       readList: "Gelezen", noLookup: "Bij dit antwoord is niets opgezocht in de bibliotheek.", lookups: (count) => `${count} keer opgezocht`,
       token: "Voer eerst het token van de server in.", failed: (status) => `De server antwoordde ${status}.`,
     },
@@ -35,9 +38,11 @@ const TEXTS = {
     empty: "Noch keine früheren Gespräche auf diesem Gerät.", kept: "Frühere Gespräche werden nur auf diesem Gerät gespeichert.", tokenText: "Dieser Server verlangt ein Token.", useToken: "Token verwenden", unreachable: "Der Server antwortet nicht.",
     unlisted: (address) => `Von dieser Adresse aus können noch keine Fragen gestellt werden. Der Besitzer trägt "${address}" in server.allowedHosts in der Konfiguration von Arviro ein.`,
     hello: (name) => `Stelle eine Frage; ${name} schlägt in der Bibliothek nach.`,
+    web: "Auch im Internet suchen", webNote: "Die Fragen dieses Gesprächs gehen auch an einen Suchdienst im Internet.",
     labels: {
       thinking: "Denkt nach…", thought: "Nachgedacht", working: "Arbeitet…", stopped: "[gestoppt]",
-      searched: (source, query) => `In ${source || "der Bibliothek"} gesucht: "${query}"`, read: (source, path) => `In ${source} gelesen: ${path}`,
+      searched: (source, query) => (source === "web" ? `Im Internet gesucht: "${query}"` : `In ${source || "der Bibliothek"} gesucht: "${query}"`),
+      read: (source, path) => (source === "web" ? `Im Internet gelesen: ${path}` : `In ${source} gelesen: ${path}`),
       readList: "Gelesen", noLookup: "Für diese Antwort wurde nichts in der Bibliothek nachgeschlagen.", lookups: (count) => `${count} Mal nachgeschlagen`,
       token: "Gib zuerst das Token des Servers ein.", failed: (status) => `Der Server antwortete mit ${status}.`,
     },
@@ -47,9 +52,11 @@ const TEXTS = {
     empty: "Pas encore de conversations sur cet appareil.", kept: "Les conversations précédentes ne sont conservées que sur cet appareil.", tokenText: "Ce serveur demande un jeton.", useToken: "Utiliser le jeton", unreachable: "Le serveur ne répond pas.",
     unlisted: (address) => `Il n'est pas encore possible de poser des questions depuis cette adresse. Le propriétaire ajoute « ${address} » à server.allowedHosts dans la configuration d'Arviro.`,
     hello: (name) => `Posez une question ; ${name} cherche dans la bibliothèque.`,
+    web: "Chercher aussi sur Internet", webNote: "Les questions de cette conversation sont aussi envoyées à un service de recherche sur Internet.",
     labels: {
       thinking: "Réflexion…", thought: "Réflexion terminée", working: "En cours…", stopped: "[arrêté]",
-      searched: (source, query) => `Recherche dans ${source || "la bibliothèque"} : « ${query} »`, read: (source, path) => `Lecture dans ${source} : ${path}`,
+      searched: (source, query) => (source === "web" ? `Recherche sur Internet : « ${query} »` : `Recherche dans ${source || "la bibliothèque"} : « ${query} »`),
+      read: (source, path) => (source === "web" ? `Lecture sur Internet : ${path}` : `Lecture dans ${source} : ${path}`),
       readList: "Lu", noLookup: "Rien n'a été cherché dans la bibliothèque pour cette réponse.", lookups: (count) => (count === 1 ? "1 recherche" : `${count} recherches`),
       token: "Saisissez d'abord le jeton du serveur.", failed: (status) => `Le serveur a répondu ${status}.`,
     },
@@ -62,7 +69,8 @@ const texts = TEXTS[language] || TEXTS.en;
 const stored = (key) => { try { return localStorage.getItem(key); } catch { return null; } };
 const store = (key, value) => { try { localStorage.setItem(key, value); return true; } catch { return false; } };
 
-const state = { token: stored(TOKEN) || "", name: "Arviro", conversations: [], current: null };
+// `web`: the owner has switched the web on; the switch on the page is then per conversation, and off to start with.
+const state = { token: stored(TOKEN) || "", name: "Arviro", conversations: [], current: null, web: false };
 
 function loadConversations() {
   try {
@@ -90,6 +98,7 @@ function remember(history) {
   state.current.title = first.length > TITLE_CHARS ? `${first.slice(0, TITLE_CHARS)}…` : first;
   state.current.updated = Date.now();
   state.current.messages = messages;
+  state.current.web = $("#web").checked;
   saveConversations();
 }
 
@@ -123,6 +132,9 @@ async function loadInfo() {
     const info = await response.json();
     $("#token-panel").classList.add("hidden");
     state.name = info.name || state.name;
+    state.web = info.web === true;
+    $("#web-row").classList.toggle("hidden", !state.web);
+    if (!state.web) setWeb(false);
     $("#name").textContent = state.name;
     document.title = state.name;
     showHello(info.ready ? null : info.unlisted ? texts.unlisted(info.unlisted) : info.problem);
@@ -137,12 +149,19 @@ function send() {
   if (!text || view.busy) return;
   input.value = "";
   $("#hello").classList.add("hidden");
-  view.send(text, { url: "api/chat", headers, body: (messages) => ({ messages }) });
+  view.send(text, { url: "api/chat", headers, body: (messages) => ({ messages, web: state.web && $("#web").checked }) });
+}
+
+/** The switch of the conversation on the page, and the line that says what it means. */
+function setWeb(on) {
+  $("#web").checked = Boolean(on) && state.web;
+  $("#web-note").classList.toggle("hidden", !$("#web").checked);
 }
 
 function newChat() {
   view.reset();
   state.current = null;
+  setWeb(false);
   showHello();
   $("#input").focus();
 }
@@ -150,7 +169,7 @@ function newChat() {
 function showList() {
   const day = (time) => new Date(time).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
   const items = state.conversations.map((conversation) => el("li", {}, [
-    el("button", { type: "button", class: "link grow", onclick: () => { state.current = conversation; view.show(conversation.messages); $("#hello").classList.add("hidden"); $("#list").close(); } }, [
+    el("button", { type: "button", class: "link grow", onclick: () => { state.current = conversation; view.show(conversation.messages); setWeb(conversation.web === true); $("#hello").classList.add("hidden"); $("#list").close(); } }, [
       el("span", { text: conversation.title || "…" }), el("span", { class: "muted", text: ` ${day(conversation.updated)}` }),
     ]),
     el("button", { type: "button", class: "secondary small", text: texts.remove, onclick: () => {
@@ -176,6 +195,7 @@ function init() {
   });
   $("#stop").addEventListener("click", () => view.stop());
   $("#new").addEventListener("click", newChat);
+  $("#web").addEventListener("change", () => setWeb($("#web").checked));
   $("#list-open").addEventListener("click", showList);
   $("#list-close").addEventListener("click", () => $("#list").close());
   $("#token-form").addEventListener("submit", (event) => {

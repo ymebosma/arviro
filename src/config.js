@@ -85,6 +85,31 @@ function asObject(value, label) {
   return value;
 }
 
+/**
+ * web: the web as a source for a conversation whose reader asks for it. Off unless `web.search` is "searxng".
+ * Without `web.url` the search service is Arviro's own: SearXNG, installed under dataDir and run on the loopback
+ * port `web.port` (`managed`). With `web.url` it is a SearXNG service the owner runs himself.
+ */
+function webSetting(value, sources, dataDir) {
+  const input = asObject(value, "web");
+  const search = input.search == null || input.search === false || input.search === "off" ? false : String(input.search).trim().toLowerCase();
+  const web = { search, url: null, managed: false, port: Number(input.port ?? 8768), dir: path.join(dataDir, "searxng"), timeoutSeconds: Number(input.timeoutSeconds ?? 8) };
+  if (!Number.isFinite(web.timeoutSeconds) || web.timeoutSeconds < 1 || web.timeoutSeconds > 60) throw new ConfigError("web.timeoutSeconds must be a number of seconds from 1 to 60.");
+  if (!Number.isInteger(web.port) || web.port < 1 || web.port > 65535) throw new ConfigError("web.port must be a port number.");
+  if (!search) return web;
+  if (search !== "searxng") throw new ConfigError('web.search must be false or "searxng" (the SearXNG search service: Arviro\'s own, or yours at web.url).');
+  if (input.url == null || input.url === "") web.managed = true;
+  else {
+    let url;
+    try { url = new URL(String(input.url)); } catch { url = null; }
+    if (!url || (url.protocol !== "http:" && url.protocol !== "https:")) throw new ConfigError('web.url must be the address of your own SearXNG search service, for example "http://127.0.0.1:8888"; leave it out to let Arviro run the service.');
+    web.url = url.href.replace(/\/+$/, "");
+  }
+  // The model names the web by this id, next to the ids of the sources.
+  if (Object.hasOwn(sources, "web")) throw new ConfigError('With web.search on, "web" is the name of the web as a source; give the source "web" under "sources" another id.');
+  return web;
+}
+
 /** chat.remember: per scope the id of the document source that keeps its conversations. */
 function rememberSetting(value, sources) {
   const input = asObject(value, "chat.remember");
@@ -504,6 +529,7 @@ export function normalizeConfig(raw, { configPath = null } = {}) {
   const guardInput = asObject(input.guard, "guard");
   return {
     chat,
+    web: webSetting(input.web, sources, dataDir),
     configPath,
     missing: false,
     dataDir,

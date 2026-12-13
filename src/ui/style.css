@@ -115,3 +115,4 @@ body.chatpage .msg { max-width: 92%; }
 #list-items { list-style: none; padding: 0; margin: 8px 0 0; max-height: 60vh; overflow: auto; border-top: 1px solid var(--line); }
 #list-items li { display: flex; gap: 8px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--line); }
 button.link { background: none; border: none; color: var(--text); text-align: left; padding: 4px 0; overflow-wrap: anywhere; }
+.webrow { margin: 0; padding: 6px 0 0; font-size: 14px; display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; }

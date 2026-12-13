@@ -18,9 +18,10 @@ import { installService, openInBrowser, serviceStatus, stableNodePath, uninstall
 import { adviceFor, checkEnvironment, hasModel, HELPER_TOOLS, isEmbeddingModel, ollamaModels, pullModel, recommendChatModel } from "../src/setup.js";
 import { ServiceError, UserInputError } from "../src/text.js";
 import { installKiwixTools } from "../src/tools.js";
+import { installSearxng, searxngInstalled } from "../src/searxng.js";
 
 const VERSION = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8")).version;
-const FLAGS = new Set(["public", "full", "force", "no-index", "no-open", "help", "version"]);
+const FLAGS = new Set(["public", "full", "force", "no-index", "no-open", "help", "version", "web"]);
 const USAGE = `Arviro ${VERSION}: search and read your offline library through MCP.
 
 Usage: arviro <command> [options]
@@ -36,7 +37,7 @@ Usage: arviro <command> [options]
   service install            start Arviro at login and keep it running; run the library update weekly   [--no-open]
   service uninstall          undo that
   service status             show whether the service is installed
-  eval <questions.json>      ask a list of questions to chat models and measure the answers  [--model a,b] [--runs <n>] [--save <folder>]
+  eval <questions.json>      ask a list of questions to chat models and measure the answers  [--model a,b] [--runs <n>] [--web] [--save <folder>]
   library status             show the ZIM files and map extracts in the library and how old they are
   library check [name...]    ask the download servers whether newer editions exist, and Ollama's library
                              whether it has newer versions of the models in Ollama
@@ -103,6 +104,9 @@ async function serve(config, options = {}) {
     log("note: private sources are served on /mcp without a token, so every program on this computer can read them; set server.authToken to prevent that");
   }
   if (config.kiwix.books.length) arviro.kiwix.ensure().catch((error) => log(`kiwix: ${error.message}`));
+  // Arviro's own web search service starts with the server, so that the first question with the web does not wait for it.
+  if (arviro.searxng?.installed()) arviro.searxng.ensure().catch((error) => log(`web search: ${error.message}`));
+  else if (arviro.searxng) log("note: web.search is on, but the web search service is not installed yet; install it on the admin page (Environment) or with `arviro setup`");
 }
 
 async function stdio(config, options) {
@@ -146,6 +150,15 @@ async function setup(config) {
       print(`ok       kiwix-serve ${result.version}: ${result.file}`);
     } catch (error) {
       problem("kiwix-serve", `${error.message}  Run \`arviro setup\` again later, or download it yourself: ${adviceFor("kiwix-serve").url}`);
+    }
+  }
+  // The web search service, for an owner who has switched the web on and has no service of his own.
+  if (config.web.managed) {
+    try {
+      const result = await installSearxng({ dir: config.web.dir, log });
+      print(`ok       web search service: SearXNG ${result.commit.slice(0, 7)} with Python ${result.python}`);
+    } catch (error) {
+      problem("web search service", error.message);
     }
   }
   for (const tool of HELPER_TOOLS) {
@@ -213,7 +226,7 @@ async function service(config, rest, options) {
  */
 async function evaluate(config, rest, options) {
   const [file] = rest;
-  if (!file) throw new UserInputError("Usage: arviro eval <questions.json> [--model a,b] [--runs <n>] [--save <folder>]. examples/eval.example.json shows the format.");
+  if (!file) throw new UserInputError("Usage: arviro eval <questions.json> [--model a,b] [--runs <n>] [--web] [--save <folder>]. examples/eval.example.json shows the format.");
   const questions = loadEvalQuestions(file);
   const models = String(options.model || config.chat.model || "").split(",").map((name) => name.trim()).filter(Boolean);
   if (!models.length) throw new UserInputError("Name the model(s) to ask: --model qwen3:8b,granite4.2:8b (or set chat.model).");
@@ -228,6 +241,7 @@ async function evaluate(config, rest, options) {
       models,
       questions,
       runs,
+      web: Boolean(options.web),
       log,
       onRow: (row, index, run) => {
         if (index === 0) print(`\n${row.model}${runs > 1 ? ` (run ${run} of ${runs})` : ""}`);
@@ -235,7 +249,8 @@ async function evaluate(config, rest, options) {
       },
     });
     print(`\n${formatSummary(results)}`);
-    print(`settings: ${formatSettings(evalSettings(config))}`);
+    if (options.web && !config.web.search) print("note: --web has no effect, because web.search is off in the configuration");
+    print(`settings: ${formatSettings(evalSettings(config, { web: Boolean(options.web) }))}`);
     for (const saved of saveEval(results, options.save ? path.resolve(options.save) : path.join(config.dataDir, "evals"))) print(`answers: ${saved}`);
   } finally {
     arviro.close();

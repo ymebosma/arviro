@@ -26,10 +26,12 @@ const blank = (schema) => z.preprocess((value) => (value === null || value === "
  * @param {object} options.guard           see guard.js
  * @param {string} [options.sessionKey]    calls with the same key share one repeat-guard window
  * @param {{ source: string, path: string }[]} [options.exclude]  documents a search leaves out (see arviro.search)
+ * @param {boolean} [options.web]  the web is a source too, when the owner has switched it on (web.search). Only the
+ *   chat of Arviro's own pages asks for it, for a conversation whose reader switched it on; /mcp never does.
  * @param {(message: string) => void} [options.log]
  */
-export function createMcpServer(arviro, { scope = "all", guard, sessionKey = scope, version = "0.0.0", log = () => {}, exclude = [] }) {
-  const sources = arviro.sources(scope);
+export function createMcpServer(arviro, { scope = "all", guard, sessionKey = scope, version = "0.0.0", log = () => {}, exclude = [], web = false }) {
+  const sources = arviro.sources(scope, { web });
   if (!sources.length) throw new Error("No sources are configured for this scope.");
   const allIds = sources.map((source) => source.id);
   const readableIds = sources.filter((source) => source.type !== "maps").map((source) => source.id);
@@ -76,7 +78,7 @@ export function createMcpServer(arviro, { scope = "all", guard, sessionKey = sco
       limit: blank(z.coerce.number().int().min(1).max(1000).optional()).describe("Maximum number of results (default 5, at most 10)."),
     },
     annotations,
-  }, (args) => respond(TOOL_SEARCH, args, async () => JSON.stringify(await arviro.search(args, scope, { exclude }), null, 2)));
+  }, (args) => respond(TOOL_SEARCH, args, async () => JSON.stringify(await arviro.search(args, scope, { exclude, web }), null, 2)));
 
   if (readableIds.length) {
     server.registerTool(TOOL_READ, {
@@ -94,7 +96,7 @@ export function createMcpServer(arviro, { scope = "all", guard, sessionKey = sco
         limit: blank(z.coerce.number().int().min(1).max(1000).optional()).describe("Maximum number of lines (default 120, at most 160)."),
       },
       annotations,
-    }, (args) => respond(TOOL_READ, args, async () => (await arviro.read(args, scope)).text));
+    }, (args) => respond(TOOL_READ, args, async () => (await arviro.read(args, scope, { web })).text));
   }
 
   return server;

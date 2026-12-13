@@ -11,6 +11,7 @@ import { createEmbedder } from "../src/embeddings.js";
 import { createGuard } from "../src/guard.js";
 import { startHttpServer } from "../src/http.js";
 import { buildIndex } from "../src/indexer.js";
+import { createWeb } from "../src/web.js";
 import { fixtureConfig, makeFixture } from "./helpers.js";
 
 const fixture = makeFixture();
@@ -62,7 +63,7 @@ function startFakeOllama() {
       }
       if (last.role === "user") {
         line({ role: "assistant", content: "", thinking: "I should search." });
-        line({ role: "assistant", content: "", tool_calls: [{ function: { name: "search_library", arguments: { source: text.includes("grandmother") ? "wiki" : "library", query: text } } }] });
+        line({ role: "assistant", content: "", tool_calls: [{ function: { name: "search_library", arguments: { source: text.includes("grandmother") ? "wiki" : text.includes("internet") ? "web" : "library", query: text } } }] });
         return finish();
       }
       line({ role: "assistant", content: "Found: " });
@@ -73,12 +74,14 @@ function startFakeOllama() {
   return { node, chats, start: () => new Promise((resolve) => node.listen(0, "127.0.0.1", resolve)), url: () => `http://127.0.0.1:${node.address().port}` };
 }
 
-async function startServer(serverOptions = {}, chat = {}) {
+async function startServer(serverOptions = {}, chat = {}, web = null) {
   const config = fixtureConfig(fixture, {
     server: { port: 0, ...serverOptions },
     chat: { url: ollama.url(), model: "chatty:latest", systemPrompt: path.join(fixture.root, "prompt.md"), assistantName: "Bieb", ...chat },
+    ...(web ? { web } : {}),
   });
-  const application = createArviro(config);
+  // A test's search service and website are on this computer, which the web source refuses to read in real use.
+  const application = createArviro(config, web ? { web: createWeb({ web: config.web, allowAddress: () => true }) } : {});
   const started = await startHttpServer(application, { guard: createGuard(), version: "9.9.9", log: (line) => logged.push(line) });
   return { ...started, close: async () => { await started.close(); application.close(); } };
 }
@@ -320,8 +323,8 @@ test("the chat page: its files, what it needs to start, and a turn as events", a
   const health = await (await fetch(`${server.url}/health`)).json();
   assert.deepEqual([health.endpoints.chatPage, health.endpoints.publicChatPage], ["/chat/", "/public/chat/"]);
 
-  assert.deepEqual(await (await fetch(`${server.url}/chat/api/info`)).json(), { name: "Bieb", ready: true, problem: null });
-  assert.deepEqual(await (await fetch(`${server.url}/public/chat/api/info`)).json(), { name: "Bieb", ready: true, problem: null });
+  assert.deepEqual(await (await fetch(`${server.url}/chat/api/info`)).json(), { name: "Bieb", ready: true, problem: null, web: false });
+  assert.deepEqual(await (await fetch(`${server.url}/public/chat/api/info`)).json(), { name: "Bieb", ready: true, problem: null, web: false });
 
   ollama.chats.length = 0;
   const turn = await pageTurn(server.url, "/chat", [user("How do I treat a burn?")]);
@@ -461,7 +464,7 @@ test("from another address than the computer's own: the chat page answers, the a
   const open = await startServer({ host: "0.0.0.0", port, allowedHosts: [`${address}:${port}`] });
   try {
     assert.equal((await fetch(`${base}/chat/`)).status, 200);
-    assert.deepEqual(await (await fetch(`${base}/chat/api/info`)).json(), { name: "Bieb", ready: true, problem: null });
+    assert.deepEqual(await (await fetch(`${base}/chat/api/info`)).json(), { name: "Bieb", ready: true, problem: null, web: false });
     const turn = await pageTurn(base, "/chat", [user("How do I treat a burn?")], { origin: base });
     assert.equal(turn.response.status, 200);
     assert.match(turn.answer, /^Found: /);
@@ -492,11 +495,11 @@ test("from another address than the computer's own: the chat page answers, the a
     assert.equal((await fetch(`${base}/chat/`)).status, 200);
     assert.equal((await fetch(`${base}/chat/chat.js`, { headers: { origin: base } })).status, 200, "a browser asks for a module script with the page's Origin");
     assert.equal((await fetch(`${base}/chat/chat.js`, { headers: { origin: "http://evil.example" } })).status, 403);
-    assert.deepEqual(await (await fetch(`${base}/chat/api/info`)).json(), { name: "Bieb", ready: false, problem: `Questions cannot be asked from this address yet. The owner adds "${address}:${port}" to server.allowedHosts in the configuration of Arviro.`, unlisted: `${address}:${port}` });
+    assert.deepEqual(await (await fetch(`${base}/chat/api/info`)).json(), { name: "Bieb", ready: false, web: false, problem: `Questions cannot be asked from this address yet. The owner adds "${address}:${port}" to server.allowedHosts in the configuration of Arviro.`, unlisted: `${address}:${port}` });
     assert.equal((await fetch(`${base}/chat/api/info`, { headers: { origin: base } })).status, 403);
     assert.equal((await pageTurn(base, "/chat", [user("How do I treat a burn?")], { origin: base })).response.status, 403);
     // On the computer itself nothing is missing.
-    assert.deepEqual(await (await fetch(`http://127.0.0.1:${port}/chat/api/info`)).json(), { name: "Bieb", ready: true, problem: null });
+    assert.deepEqual(await (await fetch(`http://127.0.0.1:${port}/chat/api/info`)).json(), { name: "Bieb", ready: true, problem: null, web: false });
   } finally {
     await unlisted.close();
   }
@@ -519,9 +522,88 @@ test("from another address than the computer's own: the chat page answers, the a
 test("the chat page says in safe words when the chat cannot answer", async () => {
   const noModel = await startServer({}, { model: null, url: "http://127.0.0.1:9" });
   try {
-    assert.deepEqual(await (await fetch(`${noModel.url}/chat/api/info`)).json(), { name: "Bieb", ready: false, problem: "Ollama is not reachable on the server." });
+    assert.deepEqual(await (await fetch(`${noModel.url}/chat/api/info`)).json(), { name: "Bieb", ready: false, problem: "Ollama is not reachable on the server.", web: false });
   } finally {
     await noModel.close();
+  }
+});
+
+test("the web is a source for a conversation whose reader switched it on, and for no other", async () => {
+  // A search service like SearXNG with one result, on this computer.
+  const searches = [];
+  const engine = http.createServer((req, res) => {
+    searches.push(new URL(req.url, "http://localhost").searchParams.get("q"));
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ results: [{ url: "https://news.example/storm", title: "Storm tonight", content: "A storm reaches the coast tonight." }] }));
+  });
+  await new Promise((resolve) => engine.listen(0, "127.0.0.1", resolve));
+  const withWeb = await startServer({}, {}, { search: "searxng", url: `http://127.0.0.1:${engine.address().port}` });
+  const offered = () => ollama.chats[0].tools[0].function.parameters.properties.source.enum;
+  const question = [user("Look on the internet: is there a storm tonight?")];
+  const turn = async (route, body, headers = {}) => {
+    ollama.chats.length = 0;
+    const response = await fetch(`${withWeb.url}${route}`, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
+    return { status: response.status, text: await response.text() };
+  };
+  try {
+    // The page learns that there is a switch; the server without web.search says there is none.
+    assert.equal((await (await fetch(`${withWeb.url}/chat/api/info`)).json()).web, true);
+    assert.equal((await (await fetch(`${server.url}/chat/api/info`)).json()).web, false);
+
+    // Switched on for this conversation: the model is offered the web, is told so, and the search goes out.
+    const on = await turn("/chat/api/chat", { messages: question, web: true });
+    assert.equal(on.status, 200);
+    assert.deepEqual(offered(), ["library", "wiki", "wikipedia", "wikivoyage", "maps", "web"]);
+    assert.match(ollama.chats[0].messages[0].content, /the user has switched on web search for this conversation/);
+    assert.deepEqual(searches, ["Look on the internet: is there a storm tonight?"]);
+    assert.match(on.text, /Storm tonight/);
+    assert.match(on.text, /https:\/\/news\.example\/storm/);
+    assert.match(ollama.chats[1].messages.at(-1).content, /come from the web, not from the library/);
+
+    // Not switched on: the model is not offered the web, is told nothing about it, and nothing goes out.
+    searches.length = 0;
+    for (const body of [{ messages: question }, { messages: question, web: false }, { messages: question, web: "true" }, { messages: question, web: 1 }]) {
+      const quiet = await turn("/chat/api/chat", body);
+      assert.equal(quiet.status, 200);
+      assert.deepEqual(offered(), ["library", "wiki", "wikipedia", "wikivoyage", "maps"]);
+      assert.doesNotMatch(ollama.chats[0].messages[0].content, /web search/);
+      assert.doesNotMatch(quiet.text, /Storm tonight/);
+    }
+    assert.deepEqual(searches, []);
+
+    // The public page with the web: the web, and still no private source.
+    await turn("/public/chat/api/chat", { messages: question, web: true });
+    assert.deepEqual(offered(), ["library", "wikipedia", "wikivoyage", "maps", "web"]);
+
+    // The Chat tab of the admin page has the same switch.
+    await turn("/admin/api/chat", { messages: question, model: "chatty:latest", web: true });
+    assert.ok(offered().includes("web"));
+    await turn("/admin/api/chat", { messages: question, model: "chatty:latest" });
+    assert.ok(!offered().includes("web"));
+
+    // A chat app has no such switch: /v1 and /mcp never have the web, whatever the request says.
+    searches.length = 0;
+    await turn("/v1/chat/completions", { messages: question, web: true });
+    assert.ok(!offered().includes("web"));
+    const listed = await turn("/mcp", { jsonrpc: "2.0", id: 1, method: "tools/list", params: { web: true } }, { accept: "application/json, text/event-stream" });
+    assert.equal(listed.status, 200);
+    assert.match(listed.text, /"search_library"/);
+    assert.doesNotMatch(listed.text, /The internet, through a web search/);
+    const called = await turn("/mcp", { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "search_library", arguments: { source: "web", query: "storm tonight" } } }, { accept: "application/json, text/event-stream" });
+    assert.doesNotMatch(called.text, /Storm tonight/);
+    assert.deepEqual(searches, []);
+
+    // The owner has not switched the web on: the reader's switch does nothing.
+    ollama.chats.length = 0;
+    const plain = await fetch(`${server.url}/chat/api/chat`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ messages: question, web: true }) });
+    await plain.text();
+    assert.ok(!offered().includes("web"));
+    assert.doesNotMatch(ollama.chats[0].messages[0].content, /web search/);
+    assert.deepEqual(searches, []);
+  } finally {
+    await withWeb.close();
+    engine.close();
+    engine.closeAllConnections();
   }
 });
 
