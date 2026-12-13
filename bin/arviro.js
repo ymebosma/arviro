@@ -91,7 +91,7 @@ async function serve(config, options = {}) {
   const server = await startHttpServer(arviro, { guard, version: VERSION, log });
   // The admin page can replace the application after a configuration change, so always close the current one.
   closeOnExit({ close: () => server.current().close(), kiwix: { stop: () => server.current().kiwix.stop() } }, () => server.close());
-  log(`listening on ${server.url}  (all sources: /mcp, public sources: /public/mcp${config.server.admin ? `, admin page: ${server.url}/admin/` : ""})`);
+  log(`listening on ${server.url}  (all sources: /mcp, public sources: /public/mcp${config.server.chatPage ? ", chat page: /chat/" : ""}${config.server.admin ? `, admin page: ${server.url}/admin/` : ""})`);
   if (config.missing) {
     log(`no configuration file at ${config.configPath} yet; open ${server.url}/admin/ to add sources`);
     // A first start: the admin page is where everything begins, so open it.

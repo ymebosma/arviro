@@ -98,6 +98,23 @@ node bin/arviro.js read library manuals/water.md
 - **Chat**: a conversation with a model from Ollama that uses the library, so Arviro works without any other chat app. The model gets the same two tools and the same system prompt (`examples/system-prompt.en.md`, with `chat.assistantName` filled in) a chat app would; each search and read is shown in the conversation, with its result. Choose a model that can call tools, such as `qwen3` or `llama3.1`. Around the model the chat does a few things for small local models: thinking is stopped after `chat.thinkBudget` tokens, the last round (`chat.maxRounds`) has no tools so the model has to answer, a turn that ends without an answer after its lookups is asked once more with what it found, a round that returns nothing at all, or a tool call that Ollama could not read, is asked once more, after an answer that says something was not found the model gets a check round (`chat.check`), and a document or title the answer names that no search or read showed is pointed out. In the check round the model compares its answer with the question and the passages it found, may look things up once more and writes the final answer; the first answer is shown dimmed until then, and stands when the check gives none. With `chat.write` set to `"auto"`, a request to make something (a web page, a script, a drawing) gets a writing step: the model first looks up what it needs and then writes the result in a round of its own, without tools. The source check knows the ways a model names a real source in its own words: the title with the source or a page behind it, the title in another spelling than the file name or as the document prints it in the text it was shown, a page of the document it read, the source by its description. A code block in an answer is left out of the source check: file names and labels inside code are the code's own. Under each answer the page lists the documents the model actually read. A chat app that only uses the MCP tools answers without these aids; a chat app that lists the assistant as a model gets them (see [The assistant as a model](#the-assistant-as-a-model)).
 - **Connect**: the URLs a chat app needs, and the steps for Open WebUI. Tokens are named there only when you have set one.
 
+### The chat page
+
+`arviro serve` also serves the chat by itself, at `/chat/`: a page with the question box, the answers and nothing else, made for a phone as much as for a computer. It is for the people who use the library. They cannot change anything there: the configuration, the downloads and the jobs are on the admin page, which stays with the computer itself.
+
+- The page answers from all sources; `/public/chat/` is the same page for the public sources only. They follow the rules of `/mcp` and `/public/mcp`: with `server.authToken` or `server.publicToken` set, the page asks for that token; without one it asks for nothing and shows nothing about tokens.
+- The model is the one of `chat.model` (or the first chat model Ollama has), with the prompt and the aids of the Chat tab. Thinking, lookups and notes are folded away under each answer.
+- **Conversations** lists the earlier conversations of that device. They are kept in the browser of the device, not shared between devices; with `chat.remember` the server also saves each conversation in the library, as it does for a chat app.
+- The page's own words are in English, Dutch, German or French, after the browser's language.
+
+To open it on the other devices of your home network, let the server listen on the network and list the addresses by which those devices reach your computer:
+
+```json
+"server": { "host": "0.0.0.0", "allowedHosts": ["192.168.1.20:8765", "my-computer.local:8765"] }
+```
+
+Then open `http://my-computer.local:8765/` on a phone: the address alone leads to the chat page there, and to the admin page on the computer itself. Opened at an address that is not in `server.allowedHosts`, the page cannot ask and says which address to add. Mind what this opens: without a token, everyone on that network can search and read every source, through the page and through `/mcp` and `/v1` alike (see [Security](#security)). Ollama answers one question at a time, so a second question waits for the first. Set `server.chatPage` to `false` to switch the page off.
+
 Changes are written to the configuration file (relative to `~` where possible) and take effect at once; only `server.*` settings need a restart. Jobs such as an index build run one at a time in the server, with their log on the page. The MCP endpoints do not change: `/admin/` is not a tool, and the model cannot reach it.
 
 ## Use with Open WebUI
@@ -229,10 +246,11 @@ The configuration is one JSON file: `~/.config/arviro/config.json`, or the file 
 | `embedding.provider` | `ollama` (default) or `none` for full-text search only. |
 | `embedding.url`, `.model`, `.dimensions` | Default `http://127.0.0.1:11434`, `qwen3-embedding:0.6b`, 512. After changing the model or the dimensions, run `arviro index`: it rebuilds the index. Until then, search uses words only and says so. |
 | `server.host`, `.port` | Default `127.0.0.1` and 8765. |
-| `server.authToken` | Bearer token for `/mcp` and `/v1`, the endpoints with all sources. |
-| `server.publicToken` | Bearer token for `/public/mcp` and `/public/v1`. The token of `/mcp` is accepted here too. |
-| `server.allowedHosts`, `.allowedOrigins` | Extra `Host` and `Origin` header values to accept. |
+| `server.authToken` | Bearer token for `/mcp`, `/v1` and the chat page at `/chat/`: all sources. |
+| `server.publicToken` | Bearer token for `/public/mcp`, `/public/v1` and the chat page at `/public/chat/`. The token of `/mcp` is accepted here too. |
+| `server.allowedHosts`, `.allowedOrigins` | Extra `Host` and `Origin` header values to accept. A page (the chat page, the admin page) can only ask from an address that is listed in `allowedHosts`, with its port. |
 | `server.admin` | `false` switches the admin page at `/admin/` off. Default `true`. |
+| `server.chatPage` | `false` switches the chat page at `/chat/` and `/public/chat/` off. Default `true`. Who can open it follows from `server.host`. |
 | `search.minSemanticScore` | How similar a passage must be when none of the question's words occur in it. Default 0.76, tuned for `qwen3-embedding`. |
 | `search.queryExpansions` | List of `[pattern, terms]`: when the pattern matches the question, the terms are added. The default list maps common Dutch emergency and medical words to English. |
 | `read.maxChars` | Size of one part returned by `read_document`. Default 12000 characters. |
@@ -344,11 +362,12 @@ Everything is per user and needs no administrator: on macOS two LaunchAgents in 
 ## Security
 
 - **Read-only.** `read_document` only returns documents that a source offers. Paths are resolved first, so a symbolic link cannot lead outside the source or into a hidden or excluded folder. No tool writes anything. The one thing the chat itself writes, and only when you set `chat.remember`, is its conversations, into the source you named.
-- **Local by default.** The server listens on 127.0.0.1. Requests that carry a web page's `Origin` header or an unknown `Host` header are refused, so a website in your browser cannot query it. The admin page is the one page the server serves itself; its own origin is accepted, and it is only served to connections from the computer itself (or with the token of `/mcp`).
+- **Local by default.** The server listens on 127.0.0.1. Requests that carry a web page's `Origin` header or an unknown `Host` header are refused, so a website in your browser cannot query it. The server serves two pages itself, and each is accepted from its own origin only. The admin page is only served to connections from the computer itself (or with the token of `/mcp`). The chat page can only ask questions; it is served to whoever can reach the server, and its calls follow the rules of `/mcp` and `/public/mcp`.
 - **The admin page changes the configuration.** Anyone who can open it can add folders to the library and start downloads. On a shared computer, set `server.authToken`; then the page needs that token too.
 - **No login by default.** Without tokens, every program and every user on the computer can call the endpoints. Private sources are then kept from the public endpoints, but not from someone who calls `/mcp` or `/v1` directly. Set `server.authToken` when that matters, and always when the host is not 127.0.0.1.
 - **Private and public.** To share only the public sources with other people, give their chat app the `/public/mcp` URL (or `/public/v1` for the assistant as a model) and keep the token of `/mcp` to yourself. In Open WebUI that means two connections, each with its own access control.
-- **The assistant as a model uses your computer.** Whoever can call `/v1` or `/public/v1` can keep the chat model busy. They follow the same rules as the MCP endpoints: local by default, and a token when you set one.
+- **The assistant as a model uses your computer.** Whoever can call `/v1` or `/public/v1`, or open the chat page, can keep the chat model busy. They follow the same rules as the MCP endpoints: local by default, and a token when you set one.
+- **On a home network without a token** (`server.host` on `0.0.0.0`), everyone who is on that network can search and read every source: guests too, and every program on their devices. That is a choice for a network you trust. `server.allowedHosts` then keeps a website in a browser on that network from reaching the server under a name of its own; list only the addresses of your own computer there.
 - **Documents are untrusted input.** The tool descriptions tell the model so, but a model can still be misled by text in a document. Do not connect Arviro to a model that can also take actions you would not want a document to trigger.
 - **Error messages** to the model never contain file paths; details go to the server's log.
 

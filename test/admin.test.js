@@ -296,6 +296,10 @@ test("the page, the redirect and the health endpoint", async () => {
   assert.equal((await fetch(`${server.url}/admin/app.js`)).status, 200);
   assert.equal((await fetch(`${server.url}/admin/style.css`)).status, 200);
   assert.equal((await fetch(`${server.url}/admin/markdown.js`)).status, 200);
+  assert.equal((await fetch(`${server.url}/admin/chatview.js`)).status, 200);
+  // The chat page's own files are not the admin page's.
+  assert.equal((await fetch(`${server.url}/admin/chat.html`)).status, 404);
+  assert.equal((await fetch(`${server.url}/admin/chat.js`)).status, 404);
   assert.equal((await fetch(`${server.url}/admin/../package.json`)).status, 404);
   assert.equal((await fetch(`${server.url}/admin/nope.html`)).status, 404);
   const root = await fetch(`${server.url}/`, { redirect: "manual" });
@@ -493,7 +497,10 @@ test("with a token the admin API needs it, and the page can be switched off", as
   const off = await startServer({ admin: false });
   try {
     assert.equal((await fetch(`${off.url}/admin/`)).status, 404);
-    assert.equal((await fetch(`${off.url}/`)).status, 404);
+    // Without the admin page the address alone leads to the chat page.
+    const start = await fetch(`${off.url}/`, { redirect: "manual" });
+    assert.deepEqual([start.status, start.headers.get("location")], [302, "/chat/"]);
+    assert.equal((await fetch(`${off.url}/admin`, { redirect: "manual" })).status, 404);
     assert.equal((await (await fetch(`${off.url}/health`)).json()).endpoints.admin, undefined);
   } finally {
     await off.close();

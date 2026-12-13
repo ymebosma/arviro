@@ -429,6 +429,8 @@ export function normalizeConfig(raw, { configPath = null } = {}) {
     allowedOrigins: (serverInput.allowedOrigins || []).map(String),
     // The admin page on /admin/; switch it off for a server that only serves MCP.
     admin: serverInput.admin !== false,
+    // The chat page on /chat/ and /public/chat/, for whoever can reach the server; who that is follows from `host`.
+    chatPage: serverInput.chatPage !== false,
   };
   if (!Number.isInteger(server.port) || server.port < 0 || server.port > 65535) throw new ConfigError("server.port must be a port number.");
 

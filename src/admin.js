@@ -19,7 +19,7 @@ import { UserInputError } from "./text.js";
 import { installKiwixTools, KIWIX_TOOLS_URL } from "./tools.js";
 
 const UI_DIR = fileURLToPath(new URL("./ui/", import.meta.url));
-const STATIC = { "": "index.html", "index.html": "index.html", "app.js": "app.js", "markdown.js": "markdown.js", "style.css": "style.css" };
+const STATIC = { "": "index.html", "index.html": "index.html", "app.js": "app.js", "chatview.js": "chatview.js", "markdown.js": "markdown.js", "style.css": "style.css" };
 const CONTENT_TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8" };
 const MAX_LOG_LINES = 400;
 const MAX_FOLDERS = 500;
@@ -121,7 +121,7 @@ export function createAdmin({ getArviro, replace, guard, version, log = () => {}
         path: current.configPath,
         missing: current.missing,
         dataDir: current.dataDir,
-        server: { host: server.host, port: server.port, hasToken: Boolean(server.authToken), hasPublicToken: Boolean(server.publicToken) },
+        server: { host: server.host, port: server.port, hasToken: Boolean(server.authToken), hasPublicToken: Boolean(server.publicToken), chatPage: server.chatPage },
         embedding: current.embedding,
       },
       checks,
