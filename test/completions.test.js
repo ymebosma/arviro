@@ -8,6 +8,7 @@ import test, { after, before } from "node:test";
 import { createArviro } from "../src/arviro.js";
 import { conversationFrom } from "../src/completions.js";
 import { createEmbedder } from "../src/embeddings.js";
+import { formatRow, formatSummary, runEval } from "../src/eval.js";
 import { createGuard } from "../src/guard.js";
 import { startHttpServer } from "../src/http.js";
 import { buildIndex } from "../src/indexer.js";
@@ -534,7 +535,8 @@ test("the web is a source for a conversation whose reader switched it on, and fo
   const engine = http.createServer((req, res) => {
     searches.push(new URL(req.url, "http://localhost").searchParams.get("q"));
     res.writeHead(200, { "content-type": "application/json" });
-    res.end(JSON.stringify({ results: [{ url: "https://news.example/storm", title: "Storm tonight", content: "A storm reaches the coast tonight." }] }));
+    // A long excerpt, so that the stand-in model, which answers with the start of what it was shown, repeats the result only.
+    res.end(JSON.stringify({ results: [{ url: "https://news.example/storm", title: "Storm tonight", content: `A storm reaches the coast tonight. ${"More about the storm. ".repeat(40)}` }] }));
   });
   await new Promise((resolve) => engine.listen(0, "127.0.0.1", resolve));
   const withWeb = await startServer({}, {}, { search: "searxng", url: `http://127.0.0.1:${engine.address().port}` });
@@ -592,6 +594,29 @@ test("the web is a source for a conversation whose reader switched it on, and fo
     const called = await turn("/mcp", { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "search_library", arguments: { source: "web", query: "storm tonight" } } }, { accept: "application/json, text/event-stream" });
     assert.doesNotMatch(called.text, /Storm tonight/);
     assert.deepEqual(searches, []);
+
+    // `arviro eval --web`: the web is counted, and a question the library cannot answer is not a miss when the
+    // model answered it after a web search.
+    searches.length = 0;
+    const questions = [
+      { question: "Look on the internet: is there a storm tonight?", facts: [], sources: [], expect: "not-found" },
+      { question: "How do I treat a burn?", facts: [["lukewarm"]], sources: ["library"], expect: "answer" },
+    ];
+    const run = (web) => runEval({ getArviro: () => withWeb.current(), guard: createGuard(), version: "9.9.9", models: ["chatty:latest"], questions, web });
+    const [measured] = await run(true);
+    assert.deepEqual([measured.rows[0].webSearches, measured.rows[0].webReads, measured.rows[0].answeredFromWeb, measured.rows[0].notFoundOk], [1, 0, true, null]);
+    assert.deepEqual([measured.rows[1].webSearches, measured.rows[1].answeredFromWeb, measured.rows[1].factsFound], [0, undefined, 1]);
+    assert.deepEqual([measured.summary.webQuestions, measured.summary.webSearches, measured.summary.webReads, measured.summary.notFoundFromWeb, measured.summary.notFound], [1, 1, 0, 1, null]);
+    assert.equal(measured.settings.web, true);
+    assert.match(formatRow(measured.rows[0], 0), /web: 1 search {2}answered from the web/);
+    assert.match(formatSummary([measured]).split("\n")[0], /web questions {2}web searches {2}web pages read {2}not-found from web$/);
+    assert.equal(searches.length, 1);
+    // Without --web the same list is measured as before: no web, no columns for it, and the question is a miss.
+    const [library] = await run(false);
+    assert.deepEqual([library.rows[0].webSearches, library.rows[0].notFoundOk, library.summary.webQuestions, library.settings.web], [undefined, false, undefined, undefined]);
+    assert.doesNotMatch(formatSummary([library]), /web/);
+    assert.equal(searches.length, 1, "nothing went out");
+    searches.length = 0;
 
     // The owner has not switched the web on: the reader's switch does nothing.
     ollama.chats.length = 0;
