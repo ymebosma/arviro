@@ -53,6 +53,16 @@ export const NOTES = Object.freeze({
   write: "(Note from Arviro, not the user: now make what the user asked for. Write it once, straight into your answer; do not draft it in your thinking first. Code (a page, a script, a drawing) goes in one code block, complete, so that it works as it is. Take the facts in it from the passages you found and add none of your own. Under it, name your sources and say in a sentence or two which details the passages do not give. If the passages do not hold what is needed, say so instead. Write in the language of the user, and do not mention this note.)",
 });
 /**
+ * The request of the check round. The measured wording stands; when the first answer holds figures that no lookup
+ * showed (src/figures.js), a second note names them. A rounded or worked-out number is among them, so the note
+ * asks to look them up, not to remove them.
+ */
+export function checkNote(figures = []) {
+  if (!figures.length) return NOTES.check;
+  const list = figures.map((figure) => `"${figure}"`).join(", ");
+  return `${NOTES.check} (Arviro compared the numbers in your answer with the passages you got: ${list} ${figures.length === 1 ? "stands" : "stand"} in none of them and not in the question. Look ${figures.length === 1 ? "it" : "them"} up once more, and give a number only as a passage states it; leave out a number that no passage states.)`;
+}
+/**
  * What the model is told, after its system prompt, when the conversations of its scope are saved (chat.remember).
  * Without it a model that is asked to remember something says that it cannot.
  */
@@ -367,7 +377,7 @@ export function createChat({ getArviro, guard, version, log = () => {}, fetchImp
         }
         const offerTools = !last && !answerNow && !writing;
         // During the check the model sees its first answer and the request to check it; neither is kept in the conversation.
-        const base = check ? [...history.slice(0, check.at), { role: "assistant", content: check.first }, { role: "user", content: NOTES.check }, ...history.slice(check.at)] : history;
+        const base = check ? [...history.slice(0, check.at), { role: "assistant", content: check.first }, { role: "user", content: check.note }, ...history.slice(check.at)] : history;
         // The write round and the gather rounds say what they are for. In the write round a note only means "without
         // thinking this time"; a gather round with a note of its own (thinking was cut) goes without the gather note.
         const outgoing = writing ? [...base, { role: "user", content: NOTES.write }]
@@ -487,11 +497,13 @@ export function createChat({ getArviro, guard, version, log = () => {}, fetchImp
           // that was to make something and ends without code (the library does not have it) is checked like any answer.
           if (complete && !(facts.made && content.includes("```")) && config.chat.check !== "off" && (saysNotFound(content) || (config.chat.check === "always" && facts.looked))) {
             making = null;
-            check = { at: history.length, first: content, looked: false };
+            // Figures of the first answer that no lookup showed are named in the request.
+            const own = facts.looked ? figuresWithoutSource(outsideCode(content), [ledger.numbers, said]) : [];
+            check = { at: history.length, first: content, looked: false, note: checkNote(own) };
             facts.checked = true;
             limit = round + CHECK_ROUNDS + 1;
             yield { type: "draft", message: { role: "assistant", content } };
-            yield { type: "note", text: "The model was asked to check its answer against the question and what it found (chat.check)." };
+            yield { type: "note", text: `The model was asked to check its answer against the question and what it found (chat.check).${own.length ? ` Numbers that no lookup showed were pointed out: ${own.join(", ")}.` : ""}` };
             continue;
           }
         }

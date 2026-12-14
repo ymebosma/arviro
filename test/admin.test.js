@@ -174,6 +174,12 @@ function startFakeOllama() {
         }
         // "counter" searches once and then gives figures that no result showed, beside one the user gave.
         if (request.model === "counter") {
+          // Asked to check, it takes the figures out when they are named, and only then.
+          const check = request.messages.find((message) => message.role === "user" && String(message.content).startsWith("(Note from Arviro, not the user: check your answer"));
+          if (check) {
+            line({ role: "assistant", content: /"20 minutes", "15 °C" stand in none of them and not in the question\./.test(check.content) ? "Cool it for ten minutes (manuals/first-aid.md)." : "No figures were named." });
+            return finish();
+          }
           if (last.role === "user") return search(last.content);
           line({ role: "assistant", content: "Cool it for 20 minutes with water of 15 °C, also for a child of 12 (manuals/first-aid.md)." });
           return finish();
@@ -864,6 +870,15 @@ test("the check round: the model compares its answer with what it found, and the
   }
   const always = await startServer({}, { chat: { url: ollama.url(), model: "chatty:latest", check: "always" } });
   try {
+    // Figures of the first answer that no lookup showed are named in the request of the check, after its own words.
+    ollama.chats.length = 0;
+    const counted = await ask(always.url, "counter", "How long should I cool a burn of a child of 12?");
+    assert.equal(answerOf(counted.events), "Cool it for ten minutes (manuals/first-aid.md).");
+    assert.match(counted.events.find((event) => event.type === "note").text, /asked to check its answer.* Numbers that no lookup showed were pointed out: 20 minutes, 15 °C\.$/);
+    const request = ollama.chats.at(-1).messages.find(isCheck).content;
+    assert.match(request, /do not mention this check\.\) \(Arviro compared the numbers in your answer with the passages you got: "20 minutes", "15 °C" stand in none of them and not in the question\. Look them up once more, and give a number only as a passage states it; leave out a number that no passage states\.\)$/);
+    assert.deepEqual(turnOf(counted.events).figures, []);
+    assert.equal(turnOf(counted.events).checkChanged, true);
     // The same answer again: checked, not changed.
     ollama.chats.length = 0;
     const right = await ask(always.url, "checker-right");
