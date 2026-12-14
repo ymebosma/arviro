@@ -568,6 +568,8 @@ test("the web is a source for a conversation whose reader switched it on, and fo
     assert.equal(on.status, 200);
     assert.deepEqual(offered(), ["library", "wiki", "wikipedia", "wikivoyage", "maps", "web"]);
     assert.match(ollama.chats[0].messages[0].content, /the user has switched on web search for this conversation/);
+    // The note names no kind of thing as an example of what the web is for.
+    assert.doesNotMatch(ollama.chats[0].messages[0].content.split("(Note from Arviro: the user has switched on web search")[1], /\b(?:car|device|recipe|weather|train)\b/i);
     assert.deepEqual(searches, ["Look on the internet: is there a storm tonight?"]);
     assert.match(on.text, /Storm tonight/);
     assert.match(on.text, /https:\/\/news\.example\/storm/);
