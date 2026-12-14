@@ -15,7 +15,7 @@ The tests are self-contained: they build a small library in a temporary folder a
 - `bin/arviro.js`: command line.
 - `src/arviro.js`: the application; `search` and `read` across sources, with a scope (`all` or `public`).
 - `src/config.js`: loads and validates the configuration; derives the sources (ZIM source ids: the first name part, or the series without its flavour when two series share that part; the second name part is the book's language).
-- `src/documents.js`: hybrid search (SQLite FTS5 and embeddings) over indexed documents.
+- `src/documents.js`: hybrid search (SQLite FTS5 and embeddings) over indexed documents; at most two passages per document, with the other places of a document that match (`also`), and a search inside one document.
 - `src/indexer.js`, `src/db.js`, `src/embeddings.js`, `src/copies.js`: building the index.
 - `src/library.js`: the `library` command for the owner; downloads ZIM files, map extracts and documents from the web (`file` entries, inside a document source) from `library.downloads`, checks checksums, keeps `library.json` in `dataDir`. Not reachable by the model.
 - `src/models.js`: whether Ollama's registry has a newer version of the models installed in Ollama, for `library check`, `library update` and the same jobs of the admin page. It only reports; nothing is pulled.

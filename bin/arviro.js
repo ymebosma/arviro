@@ -29,7 +29,7 @@ Usage: arviro <command> [options]
   serve [--no-open]          run the MCP server over HTTP (for Open WebUI and other clients); on a first start the admin page opens in your browser
   stdio [--public]           run the MCP server over stdio (for clients that start it themselves)
   index [--full]             update the search index (--full rebuilds it from scratch)
-  search <source> <query>    try a search   [--prefix <folder>] [--limit <n>] [--public]
+  search <source> <query>    try a search   [--prefix <folder or document>] [--limit <n>] [--public]
   read <source> <path> [offset] [limit]     read a search result further
   status                     show sources and index contents
   doctor                     check the installation
@@ -320,7 +320,7 @@ async function main() {
     if (command === "status") print(arviro.status());
     else if (command === "search") {
       const [source, ...words] = rest;
-      if (!source || !words.length) throw new UserInputError("Usage: arviro search <source> <query> [--prefix <folder>] [--limit <n>]");
+      if (!source || !words.length) throw new UserInputError("Usage: arviro search <source> <query> [--prefix <folder or document>] [--limit <n>]");
       print(await arviro.search({ source, query: words.join(" "), pathPrefix: options.prefix || "", limit: options.limit }, scope));
     } else if (command === "read") {
       const [source, path, offset, limit] = rest;

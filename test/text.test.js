@@ -111,7 +111,10 @@ test("normalizePathPrefix accepts folders and rejects traversal", () => {
   assert.equal(normalizePathPrefix("/manuals/first aid/"), "manuals/first aid");
   assert.equal(normalizePathPrefix(""), "");
   assert.throws(() => normalizePathPrefix("../etc"), UserInputError);
-  assert.throws(() => normalizePathPrefix("a;b"), UserInputError);
+  assert.throws(() => normalizePathPrefix("a\\b"), UserInputError);
+  assert.throws(() => normalizePathPrefix("a\nb"), UserInputError);
+  // The path of one document, with the characters a file name can have.
+  assert.equal(normalizePathPrefix("manuals/Car, 2nd edition [EN] #3.pdf"), "manuals/Car, 2nd edition [EN] #3.pdf");
 });
 
 test("guessLanguage tells Dutch from English by function words, and stays quiet otherwise", () => {

@@ -394,3 +394,96 @@ test("an index built with another embedding model is searched by words only, wit
     staleArviro.close();
   }
 });
+
+/** A manual of thirty pages as a PDF with a text copy: fuel is named on several pages, the tank's size on one. */
+function writeCarManual(own) {
+  const pages = Array.from({ length: 30 }, (_, index) => `Page ${index + 1}. Adjust the seat, the mirrors and the steering wheel before you drive. Section ${index + 1}.`);
+  pages[0] = "Specifications. Capacities: engine oil 4 litres, coolant 6 litres. Fuel: unleaded petrol. Fuel consumption depends on the load.";
+  pages[4] = "Instruments. The fuel gauge shows how much fuel is left; the fuel warning lamp comes on when little fuel is left.";
+  pages[11] = "Refuelling. Switch off the engine before you fill up with fuel. Open the fuel flap on the right side.";
+  pages[12] = "Warning: never smoke near fuel.\n\nFuel tank\n47 litres\n\nClose the cap until it clicks.";
+  pages[19] = "Trailer. With a trailer the fuel consumption is higher. Check the tyre pressure.";
+  pages[28] = "Index. Fuel tank, see refuelling, page 12. Fuses, page 21.";
+  fs.mkdirSync(path.join(own.library, "guides/documents"), { recursive: true });
+  fs.mkdirSync(path.join(own.library, "guides/text"), { recursive: true });
+  fs.writeFileSync(path.join(own.library, "guides/documents/car-manual.pdf"), "%PDF-1.4 placeholder");
+  fs.writeFileSync(path.join(own.library, "guides/text/car-manual.txt"), pages.join("\n\f"));
+}
+
+test("a search names the other places of a document that match, each ready to read", async () => {
+  await withFixture((own) => {
+    writeCarManual(own);
+    return { config: fixtureConfig(own) };
+  }, async ({ arviro: ownArviro }) => {
+    const manual = "guides/documents/car-manual.pdf";
+    const found = await ownArviro.search({ source: "library", query: "fuel tank" });
+    const shown = found.results.filter((hit) => hit.read.path === manual);
+    assert.equal(shown.length, 2, "two passages of one document, as before");
+    assert.equal(shown[1].also, undefined, "the other places stand with the first result of the document");
+    const { also } = shown[0];
+    assert.ok(also.length >= 3 && also.length <= 4, JSON.stringify(also));
+    const pagesShown = shown.map((hit) => hit.read.offset);
+    const pagesAlso = also.map((place) => place.read.offset);
+    assert.equal(new Set([...pagesShown, ...pagesAlso]).size, pagesShown.length + pagesAlso.length, "every place is another page");
+    for (const place of also) {
+      assert.deepEqual(Object.keys(place), ["excerpt", "read"]);
+      assert.deepEqual({ ...place.read, offset: 0 }, { source: "library", path: manual, offset: 0 });
+      assert.match(place.excerpt, /fuel/i);
+      assert.ok(place.excerpt.length <= 170 && !place.excerpt.includes("\n"), place.excerpt);
+    }
+    // All six pages that name fuel are within reach: shown, or named as another place.
+    assert.ok([...pagesShown, ...pagesAlso].every((page) => [1, 5, 12, 13, 20, 29].includes(page)));
+    assert.match(found.resultPolicy, /^These results are locations, not answers\..* `also` lists other places in the same document/);
+    assert.match(found.resultPolicy, /`pathPrefix` set to the result's `read\.path`/);
+
+    // A document that matches in one place has no other places, and the words about them stay away.
+    const single = await ownArviro.search({ source: "library", query: "How long should I cool a burn?" });
+    assert.ok(single.results.every((hit) => hit.also === undefined));
+    assert.doesNotMatch(single.resultPolicy, /also/);
+  });
+});
+
+test("a search inside one document shows as many of its passages as the limit allows", async () => {
+  await withFixture((own) => {
+    writeCarManual(own);
+    return { config: fixtureConfig(own) };
+  }, async ({ arviro: ownArviro }) => {
+    const manual = "guides/documents/car-manual.pdf";
+    const inside = await ownArviro.search({ source: "library", query: "fuel", pathPrefix: manual, limit: 5 });
+    assert.equal(inside.appliedPathPrefix, manual);
+    assert.equal(inside.results.length, 5);
+    assert.ok(inside.results.every((hit) => hit.read.path === manual));
+    // The sixth page that names fuel is the other place.
+    assert.equal(inside.results[0].also.length, 1);
+    assert.deepEqual([...inside.results.map((hit) => hit.read.offset), inside.results[0].also[0].read.offset].sort((a, b) => a - b), [1, 5, 12, 13, 20, 29]);
+    // With the words of the heading the page with the figure is among the results; the index page, which names
+    // the subject and says nothing, can still come before it.
+    const heading = await ownArviro.search({ source: "library", query: "fuel tank litres", pathPrefix: manual });
+    assert.match(heading.results.find((hit) => hit.page === 13).excerpt, /47 litres/);
+    // In a folder the limit per document stands.
+    const folder = await ownArviro.search({ source: "library", query: "fuel", pathPrefix: "guides", limit: 5 });
+    assert.equal(folder.results.filter((hit) => hit.read.path === manual).length, 2);
+  });
+});
+
+test("the other places of a document stay inside the scope and outside what the caller left out", async () => {
+  await withFixture((own) => {
+    writeCarManual(own);
+    // A private source inside the public one, with a long document of its own about the same subject.
+    const inner = path.join(own.library, "private-notes");
+    fs.mkdirSync(inner, { recursive: true });
+    fs.writeFileSync(path.join(inner, "fuel-log.md"), Array.from({ length: 12 }, (_, index) => `## Entry ${index + 1}\n\nFuel tank filled, fuel receipt ${index + 1} kept in the private folder.\n\n${"More notes on the trip. ".repeat(60)}\n`).join("\n"));
+    return { config: fixtureConfig(own, { sources: { library: { path: own.library, description: "Test library" }, notes: { path: inner, description: "Private notes", private: true } } }) };
+  }, async ({ arviro: ownArviro }) => {
+    const open = await ownArviro.search({ source: "library", query: "fuel tank", limit: 10 }, "public");
+    const places = open.results.flatMap((hit) => [hit, ...(hit.also || [])]);
+    assert.ok(places.length > 2);
+    assert.ok(places.every((place) => place.read.source === "library" && !place.read.path.startsWith("private-notes")), JSON.stringify(places.map((place) => place.read)));
+    assert.ok(places.every((place) => !/private folder/.test(place.excerpt)));
+    await assert.rejects(ownArviro.search({ source: "notes", query: "fuel tank" }, "public"), UserInputError);
+    // In the full scope the private document has other places of its own.
+    const all = await ownArviro.search({ source: "notes", query: "fuel tank receipt" });
+    assert.ok(all.results[0].also.length >= 1);
+    assert.ok(all.results[0].also.every((place) => place.read.source === "notes" && place.read.path === "fuel-log.md"));
+  });
+});
