@@ -97,6 +97,8 @@ async function askOne(chat, model, item, sessionKey, web = false) {
   // With the web switched on (--web): how often the web was searched and how many of its pages were read.
   const row = { question: item.question, model, searched: [], searches: [], repeated: 0, reads: 0, ...(web ? { webSearches: 0, webReads: 0 } : {}), answer: "", seconds: 0 };
   const searches = new Set();
+  // The web pages that were read, each counted once however many parts of it were read.
+  const webPages = new Set();
   try {
     for await (const event of chat.run({ messages: [{ role: "user", content: item.question }], model, sessionKey, web })) {
       if (event.type === "tool" && event.name === "search_library") {
@@ -111,7 +113,7 @@ async function askOne(chat, model, item, sessionKey, web = false) {
       }
       if (event.type === "tool" && event.name === "read_document") {
         row.reads += 1;
-        if (web && event.args?.source === WEB_SOURCE) row.webReads += 1;
+        if (web && event.args?.source === WEB_SOURCE) { webPages.add(String(event.args?.path || "")); row.webReads = webPages.size; }
       }
       if (event.type === "message" && event.message.role === "assistant" && !event.message.tool_calls) row.answer = event.message.content;
       // The answer before the check round (chat.check), to score the check itself.

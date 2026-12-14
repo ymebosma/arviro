@@ -67,6 +67,13 @@ function startFakeOllama() {
         line({ role: "assistant", content: "", tool_calls: [{ function: { name: "search_library", arguments: { source: text.includes("grandmother") ? "wiki" : text.includes("internet") ? "web" : "library", query: text } } }] });
         return finish();
       }
+      // Asked to read "twice": the first result of the search is read, and then read on from its second line.
+      const shown = request.messages.filter((message) => message.role === "tool");
+      if (question.includes("twice") && shown.length < 3) {
+        const link = String(shown[0].content).match(/"path": "([^"]+)"/)?.[1];
+        line({ role: "assistant", content: "", tool_calls: [{ function: { name: "read_document", arguments: { source: "web", path: link, ...(shown.length === 2 ? { offset: 2 } : {}) } } }] });
+        return finish();
+      }
       line({ role: "assistant", content: "Found: " });
       line({ role: "assistant", content: text.slice(0, 600) });
       finish();
@@ -532,11 +539,15 @@ test("the chat page says in safe words when the chat cannot answer", async () =>
 test("the web is a source for a conversation whose reader switched it on, and for no other", async () => {
   // A search service like SearXNG with one result, on this computer.
   const searches = [];
+  // A website on this computer, for the question that reads a page.
+  const site = http.createServer((req, res) => { res.writeHead(200, { "content-type": "text/html" }); res.end("<html><head><title>Tide table</title></head><body><p>High water at six.</p><p>Low water at noon.</p></body></html>"); });
+  await new Promise((resolve) => site.listen(0, "127.0.0.1", resolve));
   const engine = http.createServer((req, res) => {
-    searches.push(new URL(req.url, "http://localhost").searchParams.get("q"));
+    const query = new URL(req.url, "http://localhost").searchParams.get("q");
+    searches.push(query);
     res.writeHead(200, { "content-type": "application/json" });
-    // A long excerpt, so that the stand-in model, which answers with the start of what it was shown, repeats the result only.
-    res.end(JSON.stringify({ results: [{ url: "https://news.example/storm", title: "Storm tonight", content: `A storm reaches the coast tonight. ${"More about the storm. ".repeat(40)}` }] }));
+    const url = query.includes("twice") ? `http://127.0.0.1:${site.address().port}/tides` : "https://news.example/storm";
+    res.end(JSON.stringify({ results: [{ url, title: "Storm tonight", content: "A storm reaches the coast tonight." }] }));
   });
   await new Promise((resolve) => engine.listen(0, "127.0.0.1", resolve));
   const withWeb = await startServer({}, {}, { search: "searxng", url: `http://127.0.0.1:${engine.address().port}` });
@@ -560,7 +571,8 @@ test("the web is a source for a conversation whose reader switched it on, and fo
     assert.deepEqual(searches, ["Look on the internet: is there a storm tonight?"]);
     assert.match(on.text, /Storm tonight/);
     assert.match(on.text, /https:\/\/news\.example\/storm/);
-    assert.match(ollama.chats[1].messages.at(-1).content, /come from the web, not from the library/);
+    assert.match(ollama.chats[1].messages.at(-1).content, /These are pages on the web, outside the library, by their titles only/);
+    assert.doesNotMatch(on.text, /A storm reaches the coast tonight/, "the search engine's excerpt is not shown to the model");
 
     // Not switched on: the model is not offered the web, is told nothing about it, and nothing goes out.
     searches.length = 0;
@@ -611,6 +623,11 @@ test("the web is a source for a conversation whose reader switched it on, and fo
     assert.match(formatRow(measured.rows[0], 0), /web: 1 search {2}answered from the web/);
     assert.match(formatSummary([measured]).split("\n")[0], /web questions {2}web searches {2}web pages read {2}not-found from web$/);
     assert.equal(searches.length, 1);
+    // A page that is read in two parts is one page read.
+    const [twice] = await runEval({ getArviro: () => withWeb.current(), guard: createGuard(), version: "9.9.9", models: ["chatty:latest"], web: true, questions: [{ question: "Look on the internet and read it twice: when is high water?", facts: [["low water at noon"]], sources: [], expect: "answer" }] });
+    assert.deepEqual([twice.rows[0].reads, twice.rows[0].webReads, twice.summary.webReads, twice.rows[0].factsFound], [2, 1, 1, 1]);
+    assert.match(formatRow(twice.rows[0], 0), /read 2 {2}web: 1 search, 1 read/);
+    searches.length = 1;
     // Without --web the same list is measured as before: no web, no columns for it, and the question is a miss.
     const [library] = await run(false);
     assert.deepEqual([library.rows[0].webSearches, library.rows[0].notFoundOk, library.summary.webQuestions, library.settings.web], [undefined, false, undefined, undefined]);
@@ -627,8 +644,7 @@ test("the web is a source for a conversation whose reader switched it on, and fo
     assert.deepEqual(searches, []);
   } finally {
     await withWeb.close();
-    engine.close();
-    engine.closeAllConnections();
+    for (const stand of [engine, site]) { stand.close(); stand.closeAllConnections(); }
   }
 });
 

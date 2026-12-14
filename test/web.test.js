@@ -243,11 +243,14 @@ test("the web is a source only for a caller that asks for it, and only when the 
     await assert.rejects(arviro.search({ source: "web", query: "safe water" }), (error) => error instanceof UserInputError && /Unknown source "web"/.test(error.message));
     await assert.rejects(off.search({ source: "web", query: "safe water" }, "all", { web: true }), UserInputError);
     const found = await arviro.search({ source: "web", query: "safe water", limit: 2 }, "public", { web: true });
+    // A title and a site, without the search engine's excerpt: what a page says is learned by reading it.
     assert.deepEqual(found.results, [
-      { title: "Page /water", snippet: "About safe water with spaces.", read: { source: "web", path: `${address(site)}/water` } },
-      { title: "Page /long", snippet: "About safe water with spaces.", read: { source: "web", path: `${address(site)}/long` } },
+      { title: "Page /water", site: "127.0.0.1", read: { source: "web", path: `${address(site)}/water` } },
+      { title: "Page /long", site: "127.0.0.1", read: { source: "web", path: `${address(site)}/long` } },
     ]);
-    assert.match(found.resultPolicy, /come from the web, not from the library/);
+    assert.doesNotMatch(JSON.stringify(found), /About safe water/);
+    assert.match(found.resultPolicy, /^These are pages on the web, outside the library, by their titles only/);
+    assert.match(found.resultPolicy, /take a fact or a number only from a page you have read/);
     await assert.rejects(arviro.read(found.results[0].read), UserInputError, "reading asks for it too");
     assert.match((await arviro.read(found.results[0].read, "public", { web: true })).text, /^source: web\n/);
     assert.match((await arviro.search({ source: "web", query: "nothing here" }, "all", { web: true })).resultPolicy, /The web search found nothing/);
