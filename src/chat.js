@@ -37,10 +37,12 @@ const WROTE_ALREADY = 400;
 
 // Notes from Arviro to the model. They go with one request only and never into the conversation the page keeps.
 export const NOTES = Object.freeze({
-  lastRound: "(Note from Arviro, not the user: you have used all library lookups for this question. Answer now from what you found, and name your sources. Do not call any more tools.)",
+  // The second and third sentence: measured on the owner's library, a model whose lookups ran out filled what it
+  // had not found from its memory, under the name of a document it had read.
+  lastRound: "(Note from Arviro, not the user: you have used all library lookups for this question. Answer now from what you found, and name your sources. Give a fact or a number only when a passage you got states it. For what the passages do not state, say that you did not find it and where you looked; do not fill it in from memory. Do not call any more tools.)",
   thinkSearch: "(Note from Arviro, not the user: you have thought long enough. Search the library now if you need to, or answer.)",
   thinkAnswer: "(Note from Arviro, not the user: you have thought long enough. Answer now from what you found, briefly, and name your sources.)",
-  rescue: "(Note from Arviro, not the user: you cannot look anything else up. Answer the question now from these library excerpts and name your sources.)",
+  rescue: "(Note from Arviro, not the user: you cannot look anything else up. Answer the question now from these library excerpts and name your sources. When the excerpts do not state it, say that you did not find it; do not fill it in from memory.)",
   // The wording that was measured on the owner's library (issue 13); change it only with a new measurement.
   // The last sentence was measured too: without it a third of the answers opened with a remark about the check.
   check: "(Note from Arviro, not the user: check your answer before it goes out. Compare it with the question and with the passages you found. Does it answer every part of the question, with the exact numbers, names or steps from the source? If a part is missing, vague or not in a passage you saw, look it up once more with search_library or read_document. Then write the complete final answer again, in the language of the question, with its source. If nothing needs to change, repeat your answer unchanged. Write only the answer; do not mention this check.)",

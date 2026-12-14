@@ -748,6 +748,7 @@ test("the chat helps small models: a last round without tools, a second try, a t
     assert.ok(ollama.chats[1].tools, "the rounds before the last have tools");
     assert.equal(ollama.chats[2].tools, undefined, "the last round has none");
     assert.match(ollama.chats[2].messages.at(-1).content, /^\(Note from Arviro, not the user: you have used all library lookups/);
+    assert.match(ollama.chats[2].messages.at(-1).content, /only when a passage you got states it\. .*say that you did not find it and where you looked; do not fill it in from memory\. Do not call any more tools\.\)$/);
     assert.equal(answerOf(searcher.events), "Final answer from what I found.");
     assert.ok(!searcher.events.some((event) => event.type === "message" && /Note from Arviro/.test(event.message.content)), "the note is not kept in the conversation");
 
@@ -761,7 +762,7 @@ test("the chat helps small models: a last round without tools, a second try, a t
     const third = ollama.chats.at(-1);
     assert.equal(third.tools, undefined);
     assert.equal(third.think, false);
-    assert.match(third.messages.at(-1).content, /^\(Note from Arviro, not the user: you cannot look anything else up[\s\S]*lukewarm running water/);
+    assert.match(third.messages.at(-1).content, /^\(Note from Arviro, not the user: you cannot look anything else up[\s\S]*do not fill it in from memory\.\)\n\n[\s\S]*lukewarm running water/);
     assert.equal(rescued.events.find((event) => event.type === "turn").rescued, true);
 
     // Thinking past chat.thinkBudget is stopped; the model goes on without thinking and may still search.
