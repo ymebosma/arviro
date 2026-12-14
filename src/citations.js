@@ -3,6 +3,7 @@
 // of a closing "Sources:" line with it. The aim is to point out a source that was never seen, without warning
 // about a real source written in the model's own words: a false warning under a right answer costs more trust
 // than a missed one. Everything works on splits and string comparisons, so it is linear in the length of the answer.
+import { addNumbers } from "./figures.js";
 import { normalizeComparable, STOPWORDS } from "./text.js";
 
 const TOOL_SEARCH = "search_library";
@@ -72,8 +73,11 @@ export function createLedger() {
     mapSources: new Set(),
     // Every three words in a row of what reads and search results showed, where a document prints its own title.
     phrases: new Set(),
+    // Every number the tools showed, to compare the figures of an answer with (src/figures.js).
+    numbers: new Set(),
     /** Record one tool call and its result text. */
     record(name, args = {}, text = "") {
+      addNumbers(text, ledger.numbers);
       if (args.source) ledger.sources.add(String(args.source));
       const refused = String(text).startsWith(`${name} could not do this`) || String(text).startsWith(`${name} failed`);
       if (name === TOOL_READ && args.source && args.path && !refused) {

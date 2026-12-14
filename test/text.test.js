@@ -4,6 +4,7 @@ import {
   chunksFromLines, chunksFromPages, decodeEntities, elementText, extractEntityLookup, ftsQuery, htmlToText, levenshtein,
   guessLanguage, normalizePathPrefix, numberedLines, properNamePhrases, properNames, squeezeSpaces, stripTags, titleFromText, tokensFor, UserInputError,
 } from "../src/text.js";
+import { addNumbers, figuresWithoutSource } from "../src/figures.js";
 
 /** Run `work` and fail when it takes longer than a second: guards against patterns that backtrack. */
 function fast(label, work) {
@@ -60,6 +61,10 @@ test("decodeEntities leaves impossible character codes alone", () => {
 });
 
 test("hostile documents are processed in linear time", () => {
+  // The figures of an answer and the numbers of what a lookup showed (src/figures.js).
+  fast("very many numbers", () => figuresWithoutSource("12 a 3,5 ".repeat(100_000), addNumbers("7 ".repeat(100_000), new Set())));
+  fast("one very long number", () => figuresWithoutSource(`${"1".repeat(300_000)} ${"1 234".repeat(60_000)}${"1.".repeat(100_000)}`, new Set()));
+  fast("a long line of list marks", () => figuresWithoutSource(`${"- ".repeat(150_000)}12. x`, new Set()));
   fast("many unclosed tags", () => htmlToText("<".repeat(300_000)));
   fast("many unclosed block tags", () => htmlToText("<p ".repeat(200_000)));
   fast("many unclosed scripts", () => htmlToText("<script>".repeat(100_000)));

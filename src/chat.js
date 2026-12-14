@@ -11,6 +11,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { saysNotFound } from "./answers.js";
 import { checkCitations, createLedger, ledgerFromHistory } from "./citations.js";
+import { addNumbers, figuresWithoutSource } from "./figures.js";
 import { createMcpServer } from "./mcp.js";
 import { TOOL_READ, TOOL_SEARCH } from "./names.js";
 import { isEmbeddingModel } from "./setup.js";
@@ -208,7 +209,7 @@ export function createChat({ getArviro, guard, version, log = () => {}, fetchImp
    * { type: "toolResult", name, text }, { type: "message", message } (an assistant or tool message to keep in the history),
    * { type: "note", text } (what Arviro did, for the reader), { type: "retry" } (what streamed so far is not the answer),
    * { type: "draft", message } (the answer so far goes through the check round; the final message replaces it),
-   * and last { type: "turn", read, seen, unverified, looked, rescued, thinkCut, reasked, checked, checkChanged, checkSetAside, made, rounds }
+   * and last { type: "turn", read, seen, unverified, figures, looked, rescued, thinkCut, reasked, checked, checkChanged, checkSetAside, made, ranOut, rounds }
    * (and checkAnswer, what the check wrote, when it was set aside; made: the turn went through the writing step).
    * @param {"all"|"public"} [options.scope]  "public" leaves the private sources out of the tools and the source check
    * @param {boolean} [options.answersOnly]  the conversation holds the answers of earlier turns without their lookups
@@ -230,7 +231,10 @@ export function createChat({ getArviro, guard, version, log = () => {}, fetchImp
     const history = [{ role: "system", content: `${systemPrompt(config)}${kept ? `\n\n${rememberNote(kept)}` : ""}${useWeb ? `\n\n${webNote()}` : ""}` }, ...cleanHistory(messages)];
     const ledger = ledgerFromHistory(history);
     const namedBefore = answersOnly ? earlierAnswers(history) : "";
-    const facts = { looked: false, rescued: false, thinkCut: false, reasked: 0, checked: false, checkChanged: false, checkSetAside: false, made: false, rounds: 0 };
+    // The numbers the conversation holds apart from the lookups: the user's own, earlier answers, Arviro's notes.
+    const said = new Set();
+    for (const message of history) if (message.role !== "tool") addNumbers(message.content, said);
+    const facts = { looked: false, rescued: false, thinkCut: false, reasked: 0, checked: false, checkChanged: false, checkSetAside: false, made: false, ranOut: false, rounds: 0 };
     // What the check round wrote when it was set aside, for `arviro eval`.
     let setAside = null;
     // The conversation as it is remembered (chat.remember): a search leaves its own document out, and the answer
@@ -354,7 +358,11 @@ export function createChat({ getArviro, guard, version, log = () => {}, fetchImp
         const writing = making === "write";
         const answerNow = note === NOTES.thinkAnswer;
         // The last round has no tools: a model that would go on looking things up has to answer.
-        if (last && !note && !writing) note = NOTES.lastRound;
+        if (last && !note && !writing) {
+          note = NOTES.lastRound;
+          // The lookups ran out before the model answered (the check round has its own, smaller number of them).
+          if (!check) facts.ranOut = true;
+        }
         const offerTools = !last && !answerNow && !writing;
         // During the check the model sees its first answer and the request to check it; neither is kept in the conversation.
         const base = check ? [...history.slice(0, check.at), { role: "assistant", content: check.first }, { role: "user", content: NOTES.check }, ...history.slice(check.at)] : history;
@@ -494,11 +502,13 @@ export function createChat({ getArviro, guard, version, log = () => {}, fetchImp
             content += warning;
             yield { type: "token", text: warning };
           }
+          // Figures of an answer that came after a lookup and that no lookup showed; for `arviro eval`.
+          const figures = facts.looked ? figuresWithoutSource(outsideCode(content), [ledger.numbers, said]) : [];
           const assistant = { role: "assistant", content };
           history.push(assistant);
           remembered?.save(content);
           yield { type: "message", message: assistant };
-          yield { type: "turn", read: [...ledger.read.values()], seen: ledger.onlySeen(), unverified, ...facts, ...(facts.checkSetAside ? { checkAnswer: setAside } : {}) };
+          yield { type: "turn", read: [...ledger.read.values()], seen: ledger.onlySeen(), unverified, figures, ...facts, ...(facts.checkSetAside ? { checkAnswer: setAside } : {}) };
           return;
         }
 

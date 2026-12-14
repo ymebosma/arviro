@@ -172,6 +172,12 @@ function startFakeOllama() {
           line({ role: "assistant", content: "Cool it (manuals/first-aid.md, library/manuals/first-aid.md, manuals/made-up.md).\n\nSources: First aid at home; Imaginary Guide (library)" });
           return finish();
         }
+        // "counter" searches once and then gives figures that no result showed, beside one the user gave.
+        if (request.model === "counter") {
+          if (last.role === "user") return search(last.content);
+          line({ role: "assistant", content: "Cool it for 20 minutes with water of 15 °C, also for a child of 12 (manuals/first-aid.md)." });
+          return finish();
+        }
         // A "slow" model thinks forever: the connection stays open until the client gives up.
         if (request.model === "slow") return line({ role: "assistant", content: "", thinking: "Hmm" });
         // A "looping" model thinks until num_predict cuts it off, without any answer.
@@ -803,6 +809,15 @@ test("the chat helps small models: a last round without tools, a second try, a t
     const turn = citer.events.find((event) => event.type === "turn");
     assert.deepEqual(turn.unverified, ["manuals/made-up.md", "Imaginary Guide (library)"]);
     assert.match(answerOf(citer.events), /\[Arviro did not find "manuals\/made-up\.md", "Imaginary Guide \(library\)" among the documents searched or read in this conversation/);
+    assert.deepEqual(turn.figures, []);
+    assert.equal(turn.ranOut, false);
+
+    // Figures that no lookup showed and the user did not give are counted for `arviro eval`; the answer stays as it is.
+    const counter = await chatTurn(other.url, { messages: [{ role: "user", content: "How long should I cool a burn of a child of 12?" }], model: "counter" });
+    assert.deepEqual(counter.events.find((event) => event.type === "turn").figures, ["20 minutes", "15 °C"]);
+    assert.doesNotMatch(answerOf(counter.events), /Arviro/);
+    // A turn whose lookups ran out says so.
+    assert.equal(searcher.events.find((event) => event.type === "turn").ranOut, true);
   } finally {
     await other.close();
   }
@@ -1085,8 +1100,8 @@ test("arviro eval asks each model the questions through the chat and measures th
   assert.match(stdout, /\nciter\n +1\. .*MADE-UP SOURCE: manuals\/made-up\.md; Imaginary Guide \(library\)/);
   assert.match(stdout, /\nrescuer\n +1\. .*second try/);
   assert.match(stdout, /\nmodel +questions +answered +facts +searched +right source/);
-  assert.match(stdout, /\nciter +2 +2 +0% +100% +50% +0% +- +0 +4 +1 +0 +0 +0 +0 /);
-  assert.match(stdout, /\nrescuer +2 +2 +50% +100% +50% +0% +- +0 +0 +1 +0 +2 +0 +0 /);
+  assert.match(stdout, /\nciter +2 +2 +0% +100% +50% +0% +- +0 +4 +0 +0 +1 +0 +0 +0 +0 /);
+  assert.match(stdout, /\nrescuer +2 +2 +50% +100% +50% +0% +- +0 +0 +0 +0 +1 +0 +2 +0 +0 /);
   const files = fs.readdirSync(saveTo).sort();
   assert.equal(files.length, 3);
   const lines = fs.readFileSync(path.join(saveTo, files.find((name) => name.endsWith("-citer.jsonl"))), "utf8").trim().split("\n").map((line) => JSON.parse(line));
