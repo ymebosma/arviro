@@ -277,6 +277,26 @@ test("checkCitations knows a link with a quotation mark, an apostrophe or a comm
   assert.deepEqual(checkCitations("Zie /kiwix/content/wikipedia_nl_all/Paris,_France.", known), ["/kiwix/content/wikipedia_nl_all/Paris"]);
 });
 
+test("checkCitations: a question to the reader that closes the sources line is no source, and a web page goes by its site", () => {
+  const ledger = createLedger();
+  ledger.record("search_library", { source: "wikibooks", query: "bread" }, JSON.stringify({ results: [{ title: "Cookbook: Bread", excerpt: "Mix flour, water, yeast and salt.", read: { source: "wikibooks", path: "/kiwix/content/wikibooks/Cookbook:Bread" } }] }));
+  ledger.record("read_document", { source: "wikibooks", path: "/kiwix/content/wikibooks/Cookbook:Bread" }, "lines: 7-41\nMix flour, water, yeast and salt.");
+  ledger.record("search_library", { source: "web", query: "miner setup" }, JSON.stringify({ results: [{ title: "Setting up the miner", site: "www.example-shop.org", read: { source: "web", path: "https://www.example-shop.org/guides/setting-up" } }] }));
+  ledger.record("read_document", { source: "web", path: "https://www.example-shop.org/guides/setting-up" }, "Setting up the miner\nConnect it to the network.");
+  // As measured on the owner's library: the closing question was pointed out as a source.
+  assert.deepEqual(checkCitations('Meng het deeg.\n\nBron: wikibooks, `/kiwix/content/wikibooks/Cookbook:Bread` (regels 7–41). Er staat in dezelfde bibliotheek ook een recept "Easy French Bread" met warme melk; wil je dat recept erbij?', ledger), []);
+  assert.deepEqual(checkCitations("Sluit hem aan.\n\nBron: Example-shop-gids hierboven. Wil je dat ik ook de officiële documentatie erbij zoek?", ledger), []);
+  assert.deepEqual(checkCitations("Connect it.\n\nSource: the Example Shop guide above. Shall I look for the official documentation too? Or is this enough?", ledger), []);
+  assert.deepEqual(checkCitations("Connect it.\n\nSources: Shall I look it up?", ledger), []);
+  // What stands before the question is still judged, and another site is still pointed out.
+  assert.deepEqual(checkCitations("Connect it.\n\nSource: Imaginary Handbook. Shall I look for more?", ledger), ["Imaginary Handbook. Shall I look for more?"]);
+  assert.deepEqual(checkCitations("Connect it.\n\nSource: the Other Shop guide above", ledger), ["the Other Shop guide above"]);
+  const questions = `Sources: ${"Is it? ".repeat(60_000)}`;
+  const started = Date.now();
+  checkCitations(questions, ledger);
+  assert.ok(Date.now() - started < 1000);
+});
+
 test("checkCitations is linear in the length of the answer", () => {
   const known = ledger();
   for (const hostile of ["a/".repeat(200_000), `${"x".repeat(400_000)}/`, `Sources: ${"; a".repeat(50_000)}`, "/".repeat(400_000), `x/${")".repeat(20_000)}`, `(${"(".repeat(200_000)}a/b.md`, `Sources: ${"word ".repeat(100_000)}`, `Sources: ${'"a '.repeat(100_000)}`, `Sources: ${"(pagina ".repeat(100_000)}`, `Sources: ${"p. 1, ".repeat(100_000)}`, `Sources: ${"a1".repeat(200_000)}`, `Sources: ${"*a ".repeat(100_000)}`, `Sources: x:\n${"- a b c d is e\n".repeat(30_000)}`, `${"a/b.c.d.e ".repeat(40_000)}`, `Sources:\n${"- ibid x\n".repeat(40_000)}`, `a/${"...".repeat(100_000)}b.md`, `${"a/...b.md ".repeat(40_000)}`, `Sources: ${'"a b c." ; '.repeat(40_000)}`, `Sources:\n${"- hoofdstuk 1 2 3\n".repeat(12_000)}`, `Sources: ${")".repeat(400_000)}`, `Sources: ${"p. 1: \"a\"; ".repeat(20_000)}`, `${"Sources x\n".repeat(50_000)}`, `Sources: ${"**".repeat(200_000)}`, `Sources: ${"0".repeat(400_000)}`, `Sources: ${"safe water at home ".repeat(50_000)}`, `Sources:\n${"- note: x\n".repeat(50_000)}`, "](".repeat(200_000), `Sources: ${".../".repeat(100_000)}a.pdf`, `Sources: ${"a: b - c (d, ".repeat(50_000)}`]) {
