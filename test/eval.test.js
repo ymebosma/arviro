@@ -36,12 +36,15 @@ test("a question can name the place of its answer and other wordings, for --plac
     { question: "How long to cool a burn?", place: { source: "library", path: "manuals/first-aid.md", line: 9 } },
     "No place here",
   ]));
-  assert.deepEqual(paged.place, { source: "library", path: "guides/car.pdf", page: 13 });
+  assert.deepEqual(paged.places, [{ source: "library", path: "guides/car.pdf", page: 13 }]);
   assert.deepEqual(paged.words, ["fuel tank litres"]);
-  assert.deepEqual(lined.place, { source: "library", path: "manuals/first-aid.md", line: 9 });
-  assert.equal(plain.place, undefined);
+  assert.deepEqual(lined.places, [{ source: "library", path: "manuals/first-aid.md", line: 9 }]);
+  assert.equal(plain.places, undefined);
   assert.equal(plain.words, undefined);
-  for (const place of [{ source: "library", path: "a.pdf" }, { source: "library", page: 3 }, { path: "a.pdf", page: 3 }, { source: "library", path: "a.pdf", page: "3" }, { source: "library", path: "a.pdf", page: 3, line: 4 }, { source: "library", path: "a.pdf", page: 0 }]) {
+  // Several places that are all right.
+  const [twice] = loadEvalQuestions(write("two-places.json", [{ question: "Where is it?", place: [{ source: "library", path: "a.pdf", page: 3 }, { source: "library", path: "b.md", line: 40 }] }]));
+  assert.deepEqual(twice.places, [{ source: "library", path: "a.pdf", page: 3 }, { source: "library", path: "b.md", line: 40 }]);
+  for (const place of [{ source: "library", path: "a.pdf" }, { source: "library", page: 3 }, { path: "a.pdf", page: 3 }, { source: "library", path: "a.pdf", page: "3" }, { source: "library", path: "a.pdf", page: 3, line: 4 }, { source: "library", path: "a.pdf", page: 0 }, "a.pdf", [{ source: "library", path: "a.pdf" }]]) {
     assert.throws(() => loadEvalQuestions(write("bad-place.json", [{ question: "Where is it?", place }])), /"place" is/);
   }
 });

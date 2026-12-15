@@ -116,7 +116,7 @@ export function createArviro(config, { embedder = createEmbedder(config.embeddin
     }
   }
 
-  async function searchDocuments(source, query, pathPrefix, limit, warnings, exclude) {
+  async function searchDocuments(source, query, pathPrefix, limit, warnings, exclude, deep = false) {
     const { db, documents } = openIndex();
     let prefix = normalizePathPrefix(pathPrefix);
     let inferred = false;
@@ -139,7 +139,8 @@ export function createArviro(config, { embedder = createEmbedder(config.embeddin
       minSemanticScore: config.search.minSemanticScore,
       excludePaths: exclude.filter((item) => item.source === source.id).map((item) => item.path),
       // A conversation that was kept is short; its other places say little.
-      otherPlaces: remembered ? 0 : OTHER_PLACES,
+      otherPlaces: remembered || deep ? 0 : OTHER_PLACES,
+      explain: deep,
     });
     let found = run(prefix);
     if (!found.results.length && inferred) {
@@ -154,11 +155,13 @@ export function createArviro(config, { embedder = createEmbedder(config.embeddin
       ...(item.lines ? { lines: item.lines } : {}),
       excerpt: item.excerpt,
       read: { source: source.id, path: item.path, offset: item.page || item.lineStart || 1 },
+      // For the measure of the search: the place in each half and the size of the passage.
+      ...(deep ? { ranks: { words: item.lexicalRank, meaning: item.semanticRank }, chars: item.chars } : {}),
       // Where else this document matches, each ready to read.
       ...(item.also ? { also: item.also.map((place) => ({ excerpt: place.excerpt, read: { source: source.id, path: item.path, offset: place.page || place.lineStart || 1 } })) } : {}),
     }));
     const evidence = buildEvidence(query, found.results.map((item) => ({ source: source.id, title: item.title, path: item.path })));
-    return { results, evidence, appliedPathPrefix: prefix || null, policy: !results.length ? POLICY.none : remembered ? POLICY.foundConversation : results.some((item) => item.also) ? `${POLICY.found} ${POLICY.also}` : POLICY.found };
+    return { results, evidence, appliedPathPrefix: prefix || null, ...(found.explain ? { explain: found.explain } : {}), policy: !results.length ? POLICY.none : remembered ? POLICY.foundConversation : results.some((item) => item.also) ? `${POLICY.found} ${POLICY.also}` : POLICY.found };
   }
 
   async function searchKiwix(source, query, limit, warnings) {
@@ -199,17 +202,18 @@ export function createArviro(config, { embedder = createEmbedder(config.embeddin
    *   conversation the question comes from (chat.remember); `web`: the web is a source for this caller
    */
   /**
-   * `deep` lifts the limit of ten results to a hundred, for a caller inside the program that measures where a
-   * passage comes (`arviro eval --places`); the tools never pass it.
+   * `deep` is for a caller inside the program that measures where a passage comes (`arviro eval --places`); the
+   * tools never pass it. A document search then gives up to two hundred results without the limit per document,
+   * each with its place in the two halves of the search, and says how many candidates each half gave.
    */
   async function search({ query, source: sourceId, pathPrefix = "", limit = 5 }, scope = "all", { exclude = [], web: withWeb = false, deep = false } = {}) {
     const source = resolveSource(sourceId, scope, { web: withWeb });
     const text = String(query || "").trim();
     if (text.length < 2 || text.length > 500) throw new UserInputError("The query must be between 2 and 500 characters.");
-    const maximum = clampInteger(limit, 1, deep ? 100 : 10, 5);
+    const maximum = clampInteger(limit, 1, deep ? 200 : 10, 5);
     const warnings = [];
     let outcome;
-    if (source.type === "documents") outcome = await searchDocuments(source, text, pathPrefix, maximum, warnings, exclude);
+    if (source.type === "documents") outcome = await searchDocuments(source, text, pathPrefix, maximum, warnings, exclude, deep);
     else if (source.type === "kiwix") outcome = await searchKiwix(source, text, maximum, warnings);
     else if (source.type === "web") {
       // A web result is a title and where it is, without the search engine's excerpt: a model takes a figure from
@@ -225,6 +229,7 @@ export function createArviro(config, { embedder = createEmbedder(config.embeddin
       source: source.id,
       ...(outcome.appliedPathPrefix ? { appliedPathPrefix: outcome.appliedPathPrefix } : {}),
       ...(outcome.evidence.mode === "entity" ? { evidence: outcome.evidence } : {}),
+      ...(outcome.explain ? { explain: outcome.explain } : {}),
       results: outcome.results,
       ...(warnings.length ? { warnings } : {}),
       resultPolicy: policyFor(outcome.evidence, outcome.policy),

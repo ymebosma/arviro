@@ -35,98 +35,218 @@ export function loadEvalQuestions(file) {
     const expect = item.expect ?? "answer";
     if (!["answer", "not-found", "make"].includes(expect)) throw new ConfigError(`${label}: "expect" is "answer", "not-found" or "make".`);
     const sources = item.source == null ? [] : (Array.isArray(item.source) ? item.source : [item.source]).map(String);
-    // Where the answer stands, for `--places`: a document of a source, and the page (a PDF) or the line in it.
-    let place = null;
-    if (item.place != null) {
-      const { source, path: document, page, line } = item.place;
+    // Where the answer stands, for `--places`: a document of a source, and the page (of the file, for a PDF) or the
+    // line in it. A list when the answer stands in several places that are all right.
+    const places = (item.place == null ? [] : Array.isArray(item.place) ? item.place : [item.place]).map((given) => {
+      const { source, path: document, page, line } = given && typeof given === "object" ? given : {};
       const number = page ?? line;
       if (typeof source !== "string" || typeof document !== "string" || !source || !document || !Number.isInteger(number) || number < 1 || (page != null && line != null)) {
-        throw new ConfigError(`${label}: "place" is { "source", "path", and "page" or "line" }, the page or line as a whole number.`);
+        throw new ConfigError(`${label}: "place" is { "source", "path", and "page" or "line" }, the page or line as a whole number, or a list of such places.`);
       }
-      place = { source, path: document, ...(page != null ? { page } : { line }) };
-    }
+      return { source, path: document, ...(page != null ? { page } : { line }) };
+    });
     const words = (item.words ?? []).map(String).filter((wording) => wording.trim().length >= 2);
-    return { question: item.question.trim(), sources, facts, expect, ...(item.note ? { note: String(item.note) } : {}), ...(place ? { place } : {}), ...(words.length ? { words } : {}) };
+    return { question: item.question.trim(), sources, facts, expect, ...(item.note ? { note: String(item.note) } : {}), ...(places.length ? { places } : {}), ...(words.length ? { words } : {}) };
   });
 }
 
-// The places measure looks this far into the results of the source, as a model does at most, and this far into
-// the document on its own.
-const PLACES_SHOWN = 10;
-const PLACES_DEEP = 100;
+// The places measure: the first screen is what a search shows by default; the lists without the limit per
+// document go this far.
+const PLACES_SCREEN = 5;
+const PLACES_DEEP = 200;
+
+/** Whether a search result is the passage of a place: the page of a PDF, or the passage that holds the line. */
+function holdsPlace(result, place) {
+  if (result.read?.path !== place.path) return false;
+  if (place.page != null) return result.page === place.page;
+  if (!result.lines) return false;
+  const [first, last] = result.lines.split("-").map(Number);
+  return first <= place.line && place.line <= last;
+}
+
+/** A place in a list: { rank, words, meaning, chars } of the first result that holds it, or null. */
+function placeIn(results, place) {
+  const at = results.findIndex((result) => holdsPlace(result, place));
+  if (at < 0) return null;
+  const { ranks = {}, chars = null, read } = results[at];
+  return { rank: at + 1, words: ranks.words ?? null, meaning: ranks.meaning ?? null, chars, offset: read.offset };
+}
+
+/** What one search shows of a place: among the results, or among the other places of its document (`also`). */
+function shownBy(found, place, offset) {
+  const at = found.results.findIndex((result) => holdsPlace(result, place));
+  const also = offset != null && found.results.some((result) => result.read?.path === place.path && (result.also || []).some((other) => other.read.offset === offset));
+  return { shown: at < 0 ? null : at + 1, also };
+}
 
 /**
- * Where the passage with the answer comes in a search, without a model: for each question with a `place`, and for
- * each of its wordings (the question itself, then its `words`), the place among the results of the source, whether
- * it is among the other places of its document (`also`), and the place in a search inside the document.
- * A number is the place (1 is first); null is "not among them". The same index gives the same numbers.
+ * Where the passage with the answer comes in a search, without a model: for each question with a `place` (or
+ * several places that are all right), and for each of its wordings (the question itself, then its `words`):
+ * - `shown`: its place on the first screen of a search of the source, as a model gets it; `also`: among the other
+ *   places of its document on that screen;
+ * - `source` and `document`: its place in the source and inside its own document without the limit per document,
+ *   with its place in each half of the search (`words`, `meaning`; null is "not among the candidates of that
+ *   half"), the number of candidates of each half, and for the document how many passages it has.
+ * null is "not found". Of several places the best one counts. Nothing of a document's text is in the result.
  */
 export async function measurePlaces(arviro, questions, { scope = "all" } = {}) {
   const rows = [];
-  for (const item of questions) {
-    if (!item.place) continue;
-    const { source, path: document, page, line } = item.place;
-    const holds = (result) => result.read?.path === document && (page != null
-      ? result.page === page
-      : Boolean(result.lines) && Number(result.lines.split("-")[0]) <= line && line <= Number(result.lines.split("-")[1]));
+  for (const [index, item] of questions.entries()) {
+    if (!item.places) continue;
     const wordings = [];
     for (const wording of [item.question, ...(item.words || [])]) {
-      const entry = { wording, shown: null, also: false, inside: null };
-      try {
-        const inside = await arviro.search({ source, query: wording, pathPrefix: document, limit: PLACES_DEEP }, scope, { deep: true });
-        const insideAt = inside.results.findIndex(holds);
-        entry.inside = insideAt < 0 ? null : insideAt + 1;
-        // What another place of the document points to: the page, or the first line of the passage.
-        const offset = page ?? (insideAt < 0 ? null : inside.results[insideAt].read.offset);
-        const found = await arviro.search({ source, query: wording, limit: PLACES_SHOWN }, scope);
-        const shownAt = found.results.findIndex(holds);
-        entry.shown = shownAt < 0 ? null : shownAt + 1;
-        entry.also = offset != null && found.results.some((result) => result.read?.path === document && (result.also || []).some((other) => other.read.offset === offset));
-      } catch (error) {
-        entry.error = error.message;
+      let best = null;
+      for (const place of item.places) {
+        const entry = { wording, place, shown: null, also: false, source: null, document: null };
+        try {
+          const inside = await arviro.search({ source: place.source, query: wording, pathPrefix: place.path, limit: PLACES_DEEP }, scope, { deep: true });
+          const within = placeIn(inside.results, place);
+          const counts = (explain) => ({ wordsOf: explain?.lexicalCandidates ?? null, meaningOf: explain?.semanticCandidates ?? null });
+          entry.document = { rank: within?.rank ?? null, words: within?.words ?? null, meaning: within?.meaning ?? null, ...counts(inside.explain), passages: inside.explain?.passages ?? null, chars: within?.chars ?? null };
+          const wide = await arviro.search({ source: place.source, query: wording, limit: PLACES_DEEP }, scope, { deep: true });
+          const across = placeIn(wide.results, place);
+          entry.source = { rank: across?.rank ?? null, words: across?.words ?? null, meaning: across?.meaning ?? null, ...counts(wide.explain) };
+          // What another place of the document points to: the page, or the first line of the passage.
+          const offset = place.page ?? within?.offset ?? across?.offset ?? null;
+          entry.offset = offset;
+          Object.assign(entry, shownBy(await arviro.search({ source: place.source, query: wording, limit: PLACES_SCREEN }, scope), place, offset));
+        } catch (error) {
+          entry.error = error.message;
+        }
+        const score = (candidate) => [candidate.shown ?? 999, candidate.also ? 0 : 1, candidate.document?.rank ?? 999];
+        if (!best || String(score(entry).map((value) => String(value).padStart(3, "0"))) < String(score(best).map((value) => String(value).padStart(3, "0")))) best = entry;
       }
-      wordings.push(entry);
+      wordings.push(best);
     }
-    rows.push({ question: item.question, place: item.place, wordings });
+    rows.push({ number: index + 1, question: item.question, wordings });
   }
   return rows;
 }
 
-/** One line per wording: where the answer's passage comes in the source and inside its document. */
-export function formatPlaces(row, index) {
-  const lines = row.wordings.map((entry, at) => {
-    const head = at === 0 ? `${String(index + 1).padStart(3)}.` : "    ";
-    if (entry.error) return `${head}  ERROR ${entry.error}  ${entry.wording.slice(0, 70)}`;
-    const shown = entry.shown ? `source ${String(entry.shown).padStart(2)}` : entry.also ? "source  + (other place)" : "source  -";
-    const inside = entry.inside ? `document ${String(entry.inside).padStart(3)}` : `document   - (not in the first ${PLACES_DEEP})`;
-    return `${head}  ${shown.padEnd(24)}${inside.padEnd(40)}${at === 0 ? "" : "other words: "}${entry.wording.slice(0, 70)}`;
-  });
-  return lines.join("\n");
+/**
+ * The searches a model really made, from the saved answers of an eval run (`rows`: each with its question and its
+ * `searches`), asked again of the index as it is now: for each row of a question with a place, how many of its
+ * searches showed the place among their results, and how many among the other places of its document.
+ */
+export async function replayPlaces(arviro, questions, rows, { scope = "all", measured = [] } = {}) {
+  const byQuestion = new Map(questions.map((item, index) => [item.question, { item, number: index + 1 }]).filter(([, known]) => known.item.places));
+  // The first line of the passage of a place in a text document, as the measure of the wordings found it.
+  const key = (place) => `${place.source}\u0000${place.path}\u0000${place.page ?? `line ${place.line}`}`;
+  const offsets = new Map();
+  for (const row of measured) for (const entry of row.wordings) if (entry.offset != null && !offsets.has(key(entry.place))) offsets.set(key(entry.place), entry.offset);
+  const replayed = [];
+  for (const row of rows) {
+    const known = byQuestion.get(String(row?.question || "").trim());
+    if (!known || !Array.isArray(row.searches)) continue;
+    const entry = { number: known.number, question: known.item.question, ...(row.model ? { model: row.model } : {}), searches: 0, shown: 0, also: 0, inside: 0, errors: 0 };
+    for (const search of row.searches) {
+      const places = known.item.places.filter((place) => place.source === search.source);
+      // A search of another source than the answer's cannot show it; it counts as a search that did not.
+      entry.searches += 1;
+      if (search.pathPrefix) entry.inside += 1;
+      if (!places.length) continue;
+      try {
+        const found = await arviro.search({ source: search.source, query: search.query, pathPrefix: search.pathPrefix || "", limit: PLACES_SCREEN }, scope);
+        const seen = places.map((place) => shownBy(found, place, place.page ?? offsets.get(key(place)) ?? null));
+        if (seen.some((one) => one.shown != null)) entry.shown += 1;
+        else if (seen.some((one) => one.also)) entry.also += 1;
+      } catch {
+        entry.errors += 1;
+      }
+    }
+    replayed.push(entry);
+  }
+  return replayed;
+}
+
+const rankText = (value) => (value == null ? "-" : String(value));
+
+/** One line per wording: places and counts only, nothing of a document's text. */
+export function formatPlaces(row) {
+  return row.wordings.map((entry, at) => {
+    const head = at === 0 ? `${String(row.number).padStart(3)}.` : "    ";
+    const wording = `${at === 0 ? "" : "other words: "}${entry.wording.slice(0, 60)}`;
+    if (entry.error) return `${head}  ERROR ${entry.error}  ${wording}`;
+    const screen = entry.shown ? `screen ${entry.shown}` : entry.also ? "screen + (other place)" : "screen -";
+    const half = (list) => `words ${rankText(list.words)}/${rankText(list.wordsOf)}, meaning ${rankText(list.meaning)}/${rankText(list.meaningOf)}`;
+    const source = `source ${rankText(entry.source.rank)} (${half(entry.source)})`;
+    const document = `document ${rankText(entry.document.rank)} of ${rankText(entry.document.passages)} (${half(entry.document)}${entry.document.chars ? `, ${entry.document.chars} chars` : ""})`;
+    return `${head}  ${screen.padEnd(24)}${source.padEnd(46)}${document.padEnd(62)}${wording}`;
+  }).join("\n");
+}
+
+export function formatReplay(entry) {
+  return `${String(entry.number).padStart(3)}.  ${entry.model ? `${entry.model}  ` : ""}${entry.searches} ${entry.searches === 1 ? "search" : "searches"} (${entry.inside} inside a document): the place among the results of ${entry.shown}, among the other places of ${entry.also}${entry.errors ? `, ${entry.errors} failed` : ""}  ${entry.question.slice(0, 60)}`;
 }
 
 /** The counts over the questions, by the words of the question itself and by the best of its wordings. */
-export function summarizePlaces(rows) {
-  const count = (pick, test) => rows.filter((row) => pick(row).some(test)).length;
-  const own = (row) => row.wordings.slice(0, 1);
-  const any = (row) => row.wordings;
-  const table = (pick) => ({
-    shown: count(pick, (entry) => entry.shown != null),
-    shownOrAlso: count(pick, (entry) => entry.shown != null || entry.also),
-    insideFirst5: count(pick, (entry) => entry.inside != null && entry.inside <= 5),
-    insideFirst10: count(pick, (entry) => entry.inside != null && entry.inside <= 10),
-    insideMissing: rows.filter((row) => pick(row).every((entry) => entry.inside == null)).length,
-  });
-  return { questions: rows.length, question: table(own), anyWording: table(any) };
+export function summarizePlaces(rows, replayed = null) {
+  const table = (pick) => {
+    const count = (test) => rows.filter((row) => pick(row).some((entry) => !entry.error && test(entry))).length;
+    const none = (test) => rows.filter((row) => pick(row).every((entry) => entry.error || test(entry))).length;
+    return {
+      screen: count((entry) => entry.shown != null),
+      screenOrAlso: count((entry) => entry.shown != null || entry.also),
+      documentFirst5: count((entry) => entry.document.rank != null && entry.document.rank <= 5),
+      documentFirst10: count((entry) => entry.document.rank != null && entry.document.rank <= 10),
+      notFound: none((entry) => entry.document.rank == null),
+      // Inside the document: not among the candidates of a half at all.
+      noWords: none((entry) => entry.document.words == null),
+      noMeaning: none((entry) => entry.document.meaning == null),
+    };
+  };
+  return {
+    questions: rows.length,
+    question: table((row) => row.wordings.slice(0, 1)),
+    anyWording: table((row) => row.wordings),
+    ...(replayed ? { replay: {
+      answers: replayed.length,
+      shown: replayed.filter((entry) => entry.shown > 0).length,
+      shownOrAlso: replayed.filter((entry) => entry.shown > 0 || entry.also > 0).length,
+      never: replayed.filter((entry) => !entry.shown && !entry.also).length,
+      searches: replayed.reduce((sum, entry) => sum + entry.searches, 0),
+    } } : {}),
+  };
 }
 
+const PLACES_COLUMNS = [["first screen", "screen"], ["or other place", "screenOrAlso"], ["doc first 5", "documentFirst5"], ["doc first 10", "documentFirst10"], ["not found", "notFound"], ["no words", "noWords"], ["no meaning", "noMeaning"]];
+
 export function formatPlacesSummary(summary) {
-  const line = (title, counts) => `${title.padEnd(22)}${[counts.shown, counts.shownOrAlso, counts.insideFirst5, counts.insideFirst10, counts.insideMissing].map((value) => String(value).padStart(14)).join("")}`;
-  return [
+  const line = (title, counts) => `${title.padEnd(22)}${PLACES_COLUMNS.map(([, key]) => String(counts[key]).padStart(16)).join("")}`;
+  const lines = [
     `${summary.questions} ${summary.questions === 1 ? "question" : "questions"} with a place`,
-    `${"".padEnd(22)}${["in results", "or in also", "doc first 5", "doc first 10", "doc missing"].map((title) => title.padStart(14)).join("")}`,
+    `${"".padEnd(22)}${PLACES_COLUMNS.map(([title]) => title.padStart(16)).join("")}`,
     line("the question's words", summary.question),
     line("any of the wordings", summary.anyWording),
-  ].join("\n");
+  ];
+  if (summary.replay) lines.push(`replayed: ${summary.replay.answers} saved answers with ${summary.replay.searches} searches; the place was among the results of a search in ${summary.replay.shown}, among the results or the other places in ${summary.replay.shownOrAlso}, in neither in ${summary.replay.never}`);
+  return lines.join("\n");
+}
+
+/** The saved rows of eval answer files (JSON lines; the first line of a file is its summary). */
+export function loadSavedRows(files) {
+  const rows = [];
+  for (const file of files) {
+    let text;
+    try { text = fs.readFileSync(file, "utf8"); }
+    catch (error) { throw new ConfigError(`Cannot read the saved answers in ${file}: ${error.code || error.message}`); }
+    for (const line of text.split("\n")) {
+      if (!line.trim()) continue;
+      let row;
+      try { row = JSON.parse(line); } catch { throw new ConfigError(`${file} is not a file of saved answers (JSON lines).`); }
+      if (row && typeof row.question === "string") rows.push(row);
+    }
+  }
+  return rows;
+}
+
+/** One JSON line per question and wording, then per replayed answer, under a first line with the counts. */
+export function savePlaces(rows, replayed, summary, folder, stamp = new Date().toISOString().replace(/[:.]/g, "-")) {
+  fs.mkdirSync(folder, { recursive: true });
+  const file = path.join(folder, `${stamp}-places.jsonl`);
+  const lines = [{ places: summary }, ...rows.flatMap((row) => row.wordings.map((entry, at) => ({ number: row.number, question: row.question, wordingNumber: at, ...entry }))), ...(replayed || []).map((entry) => ({ replay: true, ...entry }))];
+  fs.writeFileSync(file, `${lines.map((line) => JSON.stringify(line)).join("\n")}\n`);
+  return file;
 }
 
 /** The facts an answer contains: each fact counts when one of its wordings is in the answer, ignoring case and accents. */
