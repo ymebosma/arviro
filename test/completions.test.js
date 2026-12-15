@@ -374,6 +374,8 @@ test("the chat page gets the owner's names for readers, and the model does not",
     assert.deepEqual(all.find((source) => source.id === "maps"), PUBLIC_SOURCES.at(-1));
     // The groups in the order of the configuration; a group of a source that is not there has no place.
     assert.deepEqual(info.groups, ["Our own", "General knowledge", "House"]);
+    // The sources too stand in the order of the owner's entries, and those without an entry after them.
+    assert.deepEqual(all.map((source) => source.id), ["wiki", "wikipedia", "library", "wikivoyage", "maps"]);
     // The public page learns nothing of a private source: not its name for readers, not a group that only it is in.
     const open = await (await fetch(`${named.url}/public/chat/api/info`)).text();
     assert.doesNotMatch(open, /Family notes|"wiki"|Our own/);

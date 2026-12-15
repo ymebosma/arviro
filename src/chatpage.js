@@ -56,6 +56,10 @@ export async function chatPageInfo(arviro, scope, models, unlisted = null) {
     kind: source.type === "kiwix" ? "book" : source.type === "maps" ? "map" : "documents",
     ...(source.type === "kiwix" && source.language ? { language: source.language } : {}),
   }));
+  // The order of the owner's entries is the order on the page: of the groups, and of the sources inside a group.
+  const entered = new Map(Object.keys(config.chat.sourceNames).map((id, index) => [id, index]));
+  const place = (source) => entered.get(source.id) ?? entered.size;
+  info.sources = info.sources.map((source, index) => [source, index]).sort(([a, at], [b, bt]) => place(a) - place(b) || at - bt).map(([source]) => source);
   // The owner's groups, in the order of the configuration, as far as a source of this scope is in them.
   const inScope = new Set(info.sources.map((source) => source.id));
   info.groups = [...new Set(Object.entries(config.chat.sourceNames).filter(([id, entry]) => entry.group && inScope.has(id)).map(([, entry]) => entry.group))];
