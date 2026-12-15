@@ -36,6 +36,11 @@ test("a page or line number in a citation is a place, not a figure", () => {
   assert.deepEqual(figuresWithoutSource("pp. 20-21\n45 litres", none), ["45 litres"]);
   assert.deepEqual(figuresWithoutSource("Zie pagina 2-19/2-20 en p. 13 EN / p. 49 NL, blz. 518 e.v. en pagina 85 van hetzelfde document.", none), []);
   assert.deepEqual(figuresWithoutSource("Siehe S. 44 bis 46 und S. 50.", none), []);
+  // A page word after a hyphen or at the end of a compound: the page of the file beside the printed page.
+  for (const cited of ["Zie PDF-pagina 496.", "Zie pdf-pagina 99 voor meer.", "Zie PDF-p. 244.", "Zie boekpagina's 51–52.", "Zie document-pagina 196.", "Zie pagina 30 / PDF-pagina 30.", "Siehe Buchseite 12.",
+    "Zie PDF pagina 496.", "Zie (pagina 44).", "Zie *pagina 44*.", "Zie p.44 en p.45.", "Zie blz.44."]) assert.deepEqual(figuresWithoutSource(cited, none), [], cited);
+  // A word that ends like a word for a line is no pointer.
+  assert.deepEqual(figuresWithoutSource("The deadline 45 days away; vuistregel 50 %.", none), ["45 days", "50 %"]);
 });
 
 test("a figure beside a page number stays a figure", () => {

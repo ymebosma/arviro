@@ -19,8 +19,13 @@ const POINTER_JOINERS = new Set(["and", "en", "und", "et", "to", "tot", "bis", "
 const POINTER_ENDS = ";)\n!?";
 const POINTER_ENDS_AFTER = ":([";
 // What can stand right before a word of its own, besides white space. Not an apostrophe: "FEMA's".
-const POINTER_OPENS = "([{,;:/*_`\"“„«";
+// A hyphen is one of them: "PDF-pagina 496", "PDF-p. 244".
+const POINTER_OPENS = "([{,;:/*_`\"“„«-";
 const POINTER_WORD_CHARS = 12;
+// A word for a page also points as the end of a compound ("boekpagina's 51", "Buchseite 12"), in a word of at most
+// this many letters. The words for a line do not: "deadline 45 days", "vuistregel 50 %".
+const PAGE_ENDINGS = ["pagina", "paginas", "page", "pages", "seite", "seiten", "bladzijde", "bladzijden"];
+const COMPOUND_CHARS = 30;
 
 const isDigit = (char) => char >= "0" && char <= "9";
 const isLetter = (char) => Boolean(char) && char.toLowerCase() !== char.toUpperCase();
@@ -134,10 +139,10 @@ export function figuresWithoutSource(answer, known) {
         // as an abbreviation ("S. 44").
         const before = text[wordAt - 1];
         const own = wordAt === 0 || isSpace(before) || POINTER_OPENS.includes(before);
-        const word = cursor - wordAt <= POINTER_WORD_CHARS ? text.slice(wordAt, cursor).toLowerCase() : "";
+        const word = cursor - wordAt <= COMPOUND_CHARS ? text.slice(wordAt, cursor).toLowerCase() : "";
         if (!own) {
           // The end of a word changes nothing: "pagina's 12".
-        } else if (POINTER_WORDS.has(word) && (word !== "s" || char === ".")) {
+        } else if ((POINTER_WORDS.has(word) && (word !== "s" || char === ".")) || PAGE_ENDINGS.some((ending) => word.length > ending.length && word.endsWith(ending))) {
           pointer = true;
           pointed = 0;
         } else if (POINTER_JOINERS.has(word)) gapJoiner = true;
