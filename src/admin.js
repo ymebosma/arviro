@@ -9,7 +9,7 @@ import { createArviro } from "./arviro.js";
 import { createCatalogue } from "./catalogue.js";
 import { createChat } from "./chat.js";
 import { ConfigError, expandHome, loadConfig, userBinDir } from "./config.js";
-import { addFileDownload, addMapDownload, addZimDownload, homeRelative, readRawConfig, removeDocumentSource, removeDownload, setDocumentSource, writeRawConfig } from "./configfile.js";
+import { addFileDownload, addMapDownload, addZimDownload, homeRelative, readRawConfig, removeDocumentSource, removeDownload, setDocumentSource, setSourceName, writeRawConfig } from "./configfile.js";
 import { createEmbedder } from "./embeddings.js";
 import { buildIndex } from "./indexer.js";
 import { createLibrary, formatBytes } from "./library.js";
@@ -253,6 +253,11 @@ export function createAdmin({ getArviro, replace, guard, version, log = () => {}
       const folder = path.resolve(expandHome(String(input.path || "")));
       if (!input.path || !fs.existsSync(folder) || !fs.statSync(folder).isDirectory()) throw new UserInputError("That folder does not exist.");
       changeConfig((raw) => setDocumentSource(raw, { id: String(input.id || ""), path: homeRelative(folder), description: input.description, private: input.private === true }));
+    } else if (route === "source-names") {
+      // What the chat page calls a source, for its readers: any source of the configuration, of any kind.
+      const id = String(input.id || "");
+      if (!Object.hasOwn(config().sources, id)) throw new UserInputError("That source does not exist.");
+      changeConfig((raw) => setSourceName(raw, { id, name: input.name, about: input.about }));
     } else if (route === "sources/remove") {
       changeConfig((raw) => removeDocumentSource(raw, String(input.id || "")));
     } else if (route === "downloads") {

@@ -119,6 +119,9 @@ export async function checkEnvironment(config, status, { fetchImpl = fetch, plat
 
   const sources = Object.values(config.sources);
   check("sources", "sources", sources.length > 0, sources.length ? sources.map((source) => source.id).join(", ") : "none configured yet", sources.length ? {} : { advice: { text: "Add a document folder or download a ZIM file or map under Library." } });
+  // A notice, not a fault: the chat page lists the sources for its readers, and a description is written for the model.
+  const unnamed = sources.filter((source) => !config.chat.sourceNames[source.id]?.name).map((source) => source.id);
+  if (sources.length > 1 && config.server.chatPage) check("source-names", "names for readers", true, unnamed.length ? `no name on the chat page yet for: ${unnamed.join(", ")}; give each a name and a line under Library (chat.sourceNames)` : "every source has a name on the chat page");
   for (const source of sources) {
     if (source.type === "documents") check(`source:${source.id}`, `source ${source.id}`, fs.existsSync(source.root), source.root, fs.existsSync(source.root) ? {} : { advice: { text: "The folder does not exist. Connect the disk, or change or remove the source." } });
     if (source.type === "kiwix") {

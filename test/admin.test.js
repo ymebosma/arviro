@@ -290,6 +290,11 @@ const sourcesOnMcp = async (scope = "all") => {
   const { result } = await response.json();
   return result.tools[0].inputSchema.properties.source.enum;
 };
+/** Everything the MCP endpoint tells a chat app about its tools. */
+const toolsOnMcp = async () => {
+  const response = await fetch(`${server.url}/mcp`, { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) });
+  return (await response.json()).result.tools;
+};
 const waitForJob = async () => {
   for (let attempt = 0; attempt < 300; attempt += 1) {
     const { body } = await api("jobs");
@@ -341,6 +346,26 @@ test("the overview checks the environment and lists the library", async () => {
   assert.ok(body.library.some((row) => row.id === "wikipedia_nl_all_nopic" && row.managed === false));
   assert.equal(body.defaults.zimDir, fixture.zimDir);
   assert.equal(body.job, null);
+});
+
+test("the name and the line of a source for readers are kept in the configuration file, for a source of any kind", async () => {
+  const before = (await api("overview")).body.sources;
+  assert.ok(before.every((source) => source.reader === undefined));
+  for (const [id, name, about] of [["library", " House  manuals ", "First aid and appliances"], ["wikipedia", "Wikipedia", ""], ["maps", "The map", "Places and distances"]]) {
+    const saved = await api("source-names", { method: "POST", body: { id, name, about } });
+    assert.equal(saved.status, 200, JSON.stringify(saved.body));
+  }
+  assert.deepEqual(readRawConfig(configPath).chat.sourceNames, { library: { name: "House manuals", about: "First aid and appliances" }, wikipedia: { name: "Wikipedia" }, maps: { name: "The map", about: "Places and distances" } });
+  const overview = (await api("overview")).body;
+  assert.deepEqual(overview.sources.find((source) => source.id === "library").reader, { name: "House manuals", about: "First aid and appliances" });
+  assert.match(overview.checks.find((check) => check.id === "source-names").detail, /^no name on the chat page yet for: /);
+  // The model is told nothing of it: the tools describe the sources as before.
+  assert.doesNotMatch(JSON.stringify(await toolsOnMcp()), /House manuals|First aid and appliances/);
+  // Not a source, or no id: refused. Both fields empty takes the entry away, and the last one the setting.
+  assert.equal((await api("source-names", { method: "POST", body: { id: "no-such-source", name: "x" } })).status, 400);
+  assert.equal((await api("source-names", { method: "POST", body: { name: "x" } })).status, 400);
+  for (const id of ["library", "wikipedia", "maps"]) assert.equal((await api("source-names", { method: "POST", body: { id, name: "", about: " " } })).status, 200);
+  assert.equal(readRawConfig(configPath).chat?.sourceNames, undefined);
 });
 
 test("a document folder is added to the configuration file and served at once", async () => {

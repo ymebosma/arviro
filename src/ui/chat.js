@@ -1,7 +1,7 @@
 // The chat page: the chat alone, for any device that can reach the server (see src/chatpage.js).
 // The addresses are relative, so the same page serves /chat/ (all sources) and /public/chat/ (public sources).
 // Earlier conversations are kept in this browser only; the server gets a conversation when a question is sent.
-import { createChatView, el } from "./chatview.js";
+import { createChatView, el, LABELS } from "./chatview.js";
 
 const $ = (selector) => document.querySelector(selector);
 const STORE = `arviro-conversations:${location.pathname}`;
@@ -10,6 +10,10 @@ const MAX_CONVERSATIONS = 100;
 const TITLE_CHARS = 70;
 // A description of one sentence up to this length fits on its line in the list of sources.
 const SHORT_DESCRIPTION = 30;
+// The beginning of a description that is left off in the list: a name of at most so many characters, then
+// brackets that close with a colon within so many.
+const LEAD_NAME_CHARS = 60;
+const LEAD_CHARS = 200;
 
 // The page's own words, in the browser's language where it is one of these.
 const TEXTS = {
@@ -125,10 +129,15 @@ function showHello(problem = null) {
   node.classList.toggle("hidden", !problem && $("#messages").children.length > 0);
 }
 
+// A lookup is named by the name the reader knows the source by (the web keeps its own words).
+const readerName = (id) => (id === "web" ? id : state.sources.find((source) => source.id === id)?.name || id);
+const baseLabels = { ...LABELS, ...texts.labels };
+const labels = { ...baseLabels, searched: (source, ...rest) => baseLabels.searched(readerName(source), ...rest), read: (source, ...rest) => baseLabels.read(readerName(source), ...rest) };
+
 const view = createChatView({
   list: $("#messages"),
   quiet: true,
-  labels: texts.labels,
+  labels,
   onBusy: (busy) => {
     $("#send").classList.toggle("hidden", busy);
     $("#stop").classList.toggle("hidden", !busy);
@@ -192,6 +201,18 @@ function describeSources() {
   $("#send").disabled = total > 0 && chosen === 0;
 }
 
+/**
+ * A description without a beginning that only names the source again with advice for the assistant in brackets:
+ * "Cooking Q&A (offline, in English; search with English words): questions and answers about ..." begins at "questions".
+ */
+function withoutLead(text) {
+  const open = text.indexOf("(");
+  const close = open < 0 || open > LEAD_NAME_CHARS ? -1 : text.indexOf("):", open);
+  if (close < 0 || close > LEAD_CHARS) return text;
+  const rest = text.slice(close + 2).trim();
+  return rest ? rest[0].toUpperCase() + rest.slice(1) : text;
+}
+
 /** A description as its first sentence and what follows it. */
 function firstSentence(text) {
   const clean = text.replace(/\s+/g, " ").trim();
@@ -210,9 +231,13 @@ function showSources(chosen = null) {
       const box = el("input", { type: "checkbox", value: source.id });
       box.checked = !wanted || wanted.has(source.id);
       box.addEventListener("change", describeSources);
-      const name = el("label", {}, [box, el("span", { class: "sourcename", text: source.language ? `${source.id} (${source.language})` : source.id })]);
-      // A description is written for the assistant and can be long: its first sentence on one line, the rest behind it.
-      const [first, rest] = firstSentence(source.description || "");
+      // The owner's name for readers where there is one; the id, which the assistant uses, is then a hint.
+      const shown = source.name || source.id;
+      const name = el("label", { title: source.id }, [box, el("span", { class: "sourcename", text: source.language ? `${shown} (${source.language})` : shown })]);
+      // The owner's line about it is all a reader needs. Without one: the description, which is written for the
+      // assistant and can be long, as its first sentence on one line with the rest behind it.
+      if (source.about) return el("div", { class: "source" }, [name, el("div", { class: "sourcemore about muted", text: source.about })]);
+      const [first, rest] = firstSentence(withoutLead(source.description || ""));
       if (!first) return el("div", { class: "source" }, [name]);
       // A short one needs nothing to open.
       const about = rest || first.length > SHORT_DESCRIPTION

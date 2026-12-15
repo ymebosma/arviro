@@ -110,6 +110,31 @@ function webSetting(value, sources, dataDir) {
   return web;
 }
 
+// A name and a line for the readers of the chat page: short, so that a list of sources stays a list.
+const SOURCE_NAME_CHARS = 60;
+const SOURCE_LINE_CHARS = 120;
+
+/**
+ * chat.sourceNames: per source id a `name` and a line `about` it, for the people who read the chat page. The
+ * description of a source is written for the model; these are not sent to it. An id that names no source (a book
+ * that is not downloaded yet) is kept and waits.
+ */
+function sourceNamesSetting(value) {
+  const names = {};
+  for (const [id, entry] of Object.entries(asObject(value, "chat.sourceNames"))) {
+    const given = asObject(entry, `chat.sourceNames.${id}`);
+    const text = (key, most) => {
+      if (given[key] == null) return "";
+      if (typeof given[key] !== "string") throw new ConfigError(`chat.sourceNames.${id}.${key} must be text.`);
+      return given[key].split(/\s+/).filter(Boolean).join(" ").slice(0, most);
+    };
+    const name = text("name", SOURCE_NAME_CHARS);
+    const about = text("about", SOURCE_LINE_CHARS);
+    if (name || about) names[id] = { ...(name ? { name } : {}), ...(about ? { about } : {}) };
+  }
+  return names;
+}
+
 /** chat.remember: per scope the id of the document source that keeps its conversations. */
 function rememberSetting(value, sources) {
   const input = asObject(value, "chat.remember");
@@ -511,6 +536,8 @@ export function normalizeConfig(raw, { configPath = null } = {}) {
     // The document source in which the conversations of a scope are saved ("all": the Chat tab and /v1; "public":
     // /public/v1), so that a later conversation can find them. Unset: that scope is not remembered.
     remember: rememberSetting(chatInput.remember, sources),
+    // What the chat page calls each source, for its readers.
+    sourceNames: sourceNamesSetting(chatInput.sourceNames),
   };
   if (!Number.isInteger(chat.numCtx) || chat.numCtx < 1024) throw new ConfigError("chat.numCtx must be a whole number of at least 1024.");
   if (!Number.isInteger(chat.numPredict) || chat.numPredict < 256) throw new ConfigError("chat.numPredict must be a whole number of at least 256.");

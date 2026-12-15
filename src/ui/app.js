@@ -81,6 +81,21 @@ function renderSources(sources) {
   $("#sources tbody").replaceChildren(...(rows.length ? rows : [el("tr", {}, el("td", { class: "muted", text: "No document folders yet." }))]));
 }
 
+/** Every source with the name and the line the chat page shows its readers (chat.sourceNames), to fill in. */
+function renderSourceNames(sources) {
+  const rows = sources.map((source) => {
+    const name = el("input", { type: "text", value: source.reader?.name || "", placeholder: "name for readers", maxlength: "60", "aria-label": `Name of ${source.id} for readers` });
+    const about = el("input", { type: "text", value: source.reader?.about || "", placeholder: "one line: what is in it?", maxlength: "120", class: "grow", "aria-label": `One line about ${source.id}` });
+    const save = () => change("source-names", { id: source.id, name: name.value, about: about.value });
+    return el("tr", {}, [
+      el("td", { class: `state ${source.reader?.name ? "ok" : ""}`, text: source.reader?.name ? "✓" : "–" }),
+      labelCell([el("b", { text: source.id }), el("span", { class: "muted", text: ` ${source.type === "kiwix" ? "book" : source.type === "maps" ? "map" : "documents"}` })]),
+      el("td", { class: "detail" }, el("form", { class: "row", onsubmit: (event) => { event.preventDefault(); save(); } }, [name, about, el("button", { class: "secondary small", type: "submit" }, "Save")])),
+    ]);
+  });
+  $("#source-names tbody").replaceChildren(...(rows.length ? rows : [el("tr", {}, el("td", { class: "muted", text: "No sources yet." }))]));
+}
+
 /** What the last "Check for updates" said about one item, as a short line. */
 function verdictOf(check) {
   if (!check) return null;
@@ -203,6 +218,7 @@ function render(overview) {
   $("#config-line").textContent = `${overview.config.missing ? "No configuration file yet; it will be written to" : "Configuration:"} ${overview.config.path}`;
   renderChecks(overview.checks);
   renderSources(overview.sources);
+  renderSourceNames(overview.sources);
   renderDownloads(overview);
   renderConnect(overview);
   renderJob(overview.job);

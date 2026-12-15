@@ -358,6 +358,25 @@ test("the chat page: its files, what it needs to start, and a turn as events", a
   assert.match(ollama.chats[0].messages[0].content, /^You are Bieb, the test assistant\./);
 });
 
+test("the chat page gets the owner's names for readers, and the model does not", async () => {
+  const named = await startServer({}, { sourceNames: { library: { name: "House manuals", about: "First aid and appliances" }, wiki: { name: "Family notes" }, wikipedia: { about: "The encyclopedia" } } });
+  try {
+    const all = (await (await fetch(`${named.url}/chat/api/info`)).json()).sources;
+    assert.deepEqual(all.find((source) => source.id === "library"), { id: "library", name: "House manuals", about: "First aid and appliances", description: "Test library", kind: "documents" });
+    assert.deepEqual(all.find((source) => source.id === "wikipedia"), { id: "wikipedia", about: "The encyclopedia", description: "Offline wikipedia (Kiwix)", kind: "book", language: "nl" });
+    assert.deepEqual(all.find((source) => source.id === "maps"), PUBLIC_SOURCES.at(-1));
+    // The public page learns nothing of a private source, its name for readers included.
+    const open = await (await fetch(`${named.url}/public/chat/api/info`)).text();
+    assert.doesNotMatch(open, /Family notes|"wiki"/);
+    assert.match(open, /House manuals/);
+    ollama.chats.length = 0;
+    assert.equal((await pageTurn(named.url, "/chat", [user("How do I treat a burn?")])).response.status, 200);
+    assert.doesNotMatch(JSON.stringify(ollama.chats), /House manuals|First aid and appliances|Family notes|The encyclopedia/);
+  } finally {
+    await named.close();
+  }
+});
+
 test("the chat page: the reader chooses the sources of a conversation, inside the scope of the page", async () => {
   const sourcesOf = (request) => request.tools.find((tool) => tool.function.name === "search_library").function.parameters.properties.source.enum;
   const turnWith = async (route, sources) => {

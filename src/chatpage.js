@@ -50,6 +50,8 @@ export async function chatPageInfo(arviro, scope, models, unlisted = null) {
   // Not at an address the server takes no questions from.
   info.sources = unlisted != null ? [] : arviro.sources(scope).map((source) => ({
     id: source.id,
+    // The owner's name and line for readers (chat.sourceNames); without them the page makes do with the description.
+    ...config.chat.sourceNames[source.id],
     description: String(source.description || ""),
     kind: source.type === "kiwix" ? "book" : source.type === "maps" ? "map" : "documents",
     ...(source.type === "kiwix" && source.language ? { language: source.language } : {}),

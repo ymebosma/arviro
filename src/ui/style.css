@@ -136,6 +136,8 @@ body.chatpage { max-width: none; flex-direction: row; justify-content: center; g
 .sourcemore summary { cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sourcemore[open] summary { white-space: normal; }
 .sourcemore p { margin: 2px 0 4px 13px; overflow-wrap: anywhere; }
+/* The owner's own line for readers is short and shown whole. */
+.sourcemore.about { padding-left: 13px; overflow-wrap: anywhere; }
 .sourcemore.plain { padding-left: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #sources-close { display: none; }
 @media (max-width: 899px) {
