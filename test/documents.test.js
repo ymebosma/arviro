@@ -9,6 +9,7 @@ import { buildIndex, listDocuments } from "../src/indexer.js";
 import { UserInputError } from "../src/text.js";
 import { formatPlaces, formatPlacesSummary, formatReplay, measurePlaces, replayPlaces, summarizePlaces } from "../src/eval.js";
 import { conceptEmbedder, fixtureConfig, makeFixture } from "./helpers.js";
+import { DatabaseSync } from "node:sqlite";
 
 const fixture = makeFixture();
 const config = fixtureConfig(fixture);
@@ -608,4 +609,64 @@ test("inside one document a word that most of its passages hold tells no pages a
     assert.ok(shown.length >= 1);
     assert.ok(shown.some((hit) => hit.page === 64) || shown[0].also?.[0].read.offset === 64, JSON.stringify(shown.map((hit) => [hit.page, hit.also?.map((place) => place.read.offset)])));
   });
+});
+
+test("a value written as one word is found by its unit, and the other way round", async () => {
+  await withFixture((own) => {
+    fs.writeFileSync(path.join(own.library, "manuals/powerbank.md"), "# Powerbank\n\nThe powerbank holds 2000mAh and charges with 18W.\n");
+    fs.writeFileSync(path.join(own.library, "manuals/lantern.md"), "# Lantern\n\nThe lantern has a cell of 5200 mAh that lasts twelve hours.\n");
+    return { config: fixtureConfig(own) };
+  }, async ({ arviro: ownArviro, config: ownConfig, embedder: ownEmbedder }) => {
+    const paths = async (query) => (await ownArviro.search({ source: "library", query })).results.map((hit) => hit.read.path);
+    // The unit alone finds the page that writes the value as one word, and the page that writes it apart.
+    assert.deepEqual((await paths("mAh")).sort(), ["manuals/lantern.md", "manuals/powerbank.md"]);
+    // The value as one word finds the page that writes it apart, by its number and its unit.
+    assert.equal((await paths("5200mAh"))[0], "manuals/lantern.md");
+    assert.equal((await paths("2000mAh"))[0], "manuals/powerbank.md");
+    // What a result shows is the passage as it is, without the words added for the index.
+    const shown = (await ownArviro.search({ source: "library", query: "mAh powerbank" })).results.find((hit) => hit.read.path === "manuals/powerbank.md").excerpt;
+    assert.equal(shown, "# Powerbank\n\nThe powerbank holds 2000mAh and charges with 18W.");
+
+    // An index from before this: its full-text rows hold the passages alone. The next build writes them again,
+    // without reading or embedding a document anew.
+    const db = new DatabaseSync(ownConfig.indexPath);
+    db.exec("DELETE FROM chunks_fts");
+    const insert = db.prepare("INSERT INTO chunks_fts(rowid,content,title,source_path) VALUES(?,?,?,?)");
+    for (const row of db.prepare("SELECT c.id, c.content, s.title, s.corpus, s.path FROM chunks c JOIN sources s ON s.id=c.source_id").all()) insert.run(row.id, row.content, row.title, `${row.corpus}/${row.path}`);
+    db.prepare("DELETE FROM meta WHERE key='fulltext'").run();
+    db.close();
+    assert.deepEqual(await paths("mAh"), ["manuals/lantern.md"], "the old rows know the unit only where it stands apart");
+    const lines = [];
+    const again = await buildIndex(ownConfig, ownEmbedder, { log: (line) => lines.push(line) });
+    assert.equal(again.documents.indexed, 0);
+    assert.ok(lines.some((line) => /full-text index holds more of each passage now/.test(line)), lines.join("\n"));
+    assert.deepEqual((await paths("mAh")).sort(), ["manuals/lantern.md", "manuals/powerbank.md"]);
+    const third = [];
+    await buildIndex(ownConfig, ownEmbedder, { log: (line) => third.push(line) });
+    assert.ok(!third.some((line) => /full-text index/.test(line)), "written again once");
+  });
+});
+
+test("search.passageChars: smaller passages, and another size cuts every document anew", async () => {
+  await withFixture((own) => {
+    writeCarManual(own);
+    fs.writeFileSync(path.join(own.library, "manuals/long.md"), `# Long\n\n${Array.from({ length: 60 }, (_, index) => `Line ${index + 1} of the long document says something about subject ${index + 1}.`).join("\n")}\n`);
+    return { config: fixtureConfig(own) };
+  }, async ({ fixture: own, config: ownConfig, embedder: ownEmbedder, summary }) => {
+    const count = (indexPath) => { const db = new DatabaseSync(indexPath); const n = db.prepare("SELECT count(*) AS n FROM chunks").get().n; db.close(); return Number(n); };
+    const before = count(ownConfig.indexPath);
+    const small = fixtureConfig(own, { search: { passageChars: 400 } });
+    const rebuilt = await buildIndex(small, ownEmbedder);
+    assert.equal(rebuilt.documents.indexed, summary.documents.indexed, "every document is cut anew");
+    assert.equal(rebuilt.documents.unchanged, 0);
+    assert.ok(count(small.indexPath) > before, `${count(small.indexPath)} passages after ${before}`);
+    const db = new DatabaseSync(small.indexPath);
+    assert.ok(Number(db.prepare("SELECT max(length(content)) AS n FROM chunks").get().n) < 700);
+    db.close();
+    assert.equal((await buildIndex(small, ownEmbedder)).documents.indexed, 0, "the same size again changes nothing");
+    assert.equal((await buildIndex(ownConfig, ownEmbedder)).documents.indexed, summary.documents.indexed, "and the old size cuts them anew again");
+    assert.equal(count(ownConfig.indexPath), before);
+  });
+  assert.equal(fixtureConfig(fixture).search.passageChars, 1500);
+  for (const wrong of [100, 5000, 700.5, "700"]) assert.throws(() => fixtureConfig(fixture, { search: { passageChars: wrong } }), /search\.passageChars must be a whole number from 300 to 4000/);
 });
