@@ -17,6 +17,9 @@ const UNIT_CHARS = 12;
 const POINTER_WORDS = new Set(["p", "pp", "pg", "page", "pages", "pagina", "paginas", "blz", "bladzijde", "bladzijden", "s", "seite", "seiten", "line", "lines", "regel", "regels", "zeile", "zeilen", "ligne", "lignes", "offset"]);
 const POINTER_JOINERS = new Set(["and", "en", "und", "et", "to", "tot", "bis", "a", "t", "m", "or", "of", "oder", "ou"]);
 const POINTER_ENDS = ";)\n!?";
+const POINTER_ENDS_AFTER = ":([";
+// What can stand right before a word of its own, besides white space. Not an apostrophe: "FEMA's".
+const POINTER_OPENS = "([{,;:/*_`\"“„«";
 const POINTER_WORD_CHARS = 12;
 
 const isDigit = (char) => char >= "0" && char <= "9";
@@ -60,6 +63,18 @@ function numbers(text) {
   return found;
 }
 
+/** Whether a word that says something stands right behind the number that ends at `end`: a unit, not a joining word. */
+function hasOwnWordBehind(text, end) {
+  let at = end;
+  if (text[at] === " " || text[at] === "\u00a0") at += 1;
+  if ("%°€$£".includes(text[at] || " ")) return true;
+  let stop = at;
+  while (stop < text.length && stop - at <= POINTER_WORD_CHARS && isLetter(text[stop])) stop += 1;
+  if (stop === at) return false;
+  const word = text.slice(at, stop).toLowerCase();
+  return !POINTER_JOINERS.has(word) && !POINTER_WORDS.has(word);
+}
+
 /** The forms a number is compared by: its digits, and its digits without a last group of zeros ("45.0", "45,00"). */
 function keys(groups) {
   const forms = [groups.join("")];
@@ -93,30 +108,47 @@ export function figuresWithoutSource(answer, known) {
   let cursor = 0;
   let letterInWord = false;
   let lineIsBare = true;
-  // Whether the numbers that follow point to a place in a document ("pp. 242-243", "lines 10 and 19"), and where
-  // the word that is being read began.
+  // Whether the numbers that follow point to a place in a document ("pp. 242-243", "lines 10 and 19"), how many
+  // numbers the pointer has taken, and what stood between the last number and here: white space, a joining word.
   let pointer = false;
+  let pointed = 0;
+  let gapSpace = false;
+  let gapJoiner = false;
+  // Where the word that is being read began.
   let wordAt = -1;
   for (const number of numbers(text)) {
     for (; cursor < number.at; cursor += 1) {
       const char = text[cursor];
       if (char === "\n") lineIsBare = true;
       else if (!isSpace(char) && !"*>#-".includes(char)) lineIsBare = false;
-      if (isSpace(char)) letterInWord = false;
-      else if (isLetter(char)) letterInWord = true;
+      if (isSpace(char)) {
+        letterInWord = false;
+        gapSpace = true;
+      } else if (isLetter(char)) letterInWord = true;
       if (isLetter(char)) {
         if (wordAt < 0) wordAt = cursor;
         continue;
       }
       if (wordAt >= 0) {
-        // A word between two numbers ends the pointer, unless it joins them ("10 and 19").
+        // A word of its own: not the end of another one ("FEMA's", "auto's"). The one letter "s" is a page only
+        // as an abbreviation ("S. 44").
+        const before = text[wordAt - 1];
+        const own = wordAt === 0 || isSpace(before) || POINTER_OPENS.includes(before);
         const word = cursor - wordAt <= POINTER_WORD_CHARS ? text.slice(wordAt, cursor).toLowerCase() : "";
-        if (POINTER_WORDS.has(word)) pointer = true;
-        else if (!POINTER_JOINERS.has(word)) pointer = false;
+        if (!own) {
+          // The end of a word changes nothing: "pagina's 12".
+        } else if (POINTER_WORDS.has(word) && (word !== "s" || char === ".")) {
+          pointer = true;
+          pointed = 0;
+        } else if (POINTER_JOINERS.has(word)) gapJoiner = true;
+        // Any other word between two numbers ends the pointer.
+        else pointer = false;
         wordAt = -1;
       }
-      // So does the end of a sentence, a line or a bracket.
-      if (POINTER_ENDS.includes(char) || (char === "." && isDigit(text[cursor - 1]) && (cursor + 1 >= text.length || isSpace(text[cursor + 1])))) pointer = false;
+      // So does the end of a sentence, a line or a bracket, and after a page number a colon or an opening bracket:
+      // "(p. 44: 45 litres)", "p. 84 (55 W)".
+      if (POINTER_ENDS.includes(char) || (pointed > 0 && POINTER_ENDS_AFTER.includes(char))
+        || (char === "." && isDigit(text[cursor - 1]) && (cursor + 1 >= text.length || isSpace(text[cursor + 1])))) pointer = false;
     }
     const named = letterInWord;
     const opensLine = lineIsBare;
@@ -124,7 +156,22 @@ export function figuresWithoutSource(answer, known) {
     cursor = number.end;
     lineIsBare = false;
     wordAt = -1;
-    if (named || pointer) continue;
+    if (named) continue;
+    if (pointer) {
+      // The first number after the word is the place. A further one belongs to it when it is joined closely
+      // ("242-243", "2-19/2-20") or by a word ("10 and 19"); after a comma or a dash with a space, only when no
+      // word of its own follows it: "pages 12, 14" against "page 12, 2000 mAh" and "p. 44 – 45 litres".
+      const further = pointed > 0 && gapSpace && !gapJoiner;
+      if (further && hasOwnWordBehind(text, number.end)) pointer = false;
+      else {
+        pointed += 1;
+        gapSpace = false;
+        gapJoiner = false;
+        continue;
+      }
+    }
+    gapSpace = false;
+    gapJoiner = false;
     const digits = number.groups.join("");
     if (digits.length < 2) continue;
     // "12. Tighten the cap" and "12) ...": the number of a list item.

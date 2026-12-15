@@ -34,6 +34,28 @@ test("a page or line number in a citation is a place, not a figure", () => {
   assert.deepEqual(figuresWithoutSource("See page 212. 15 minutes is enough; page 30 says 25 bar.", none), ["15 minutes", "25 bar"]);
   assert.deepEqual(figuresWithoutSource("On page 12 the limit is 80 km/h.", none), ["80 km/h"]);
   assert.deepEqual(figuresWithoutSource("pp. 20-21\n45 litres", none), ["45 litres"]);
+  assert.deepEqual(figuresWithoutSource("Zie pagina 2-19/2-20 en p. 13 EN / p. 49 NL, blz. 518 e.v. en pagina 85 van hetzelfde document.", none), []);
+  assert.deepEqual(figuresWithoutSource("Siehe S. 44 bis 46 und S. 50.", none), []);
+});
+
+test("a figure beside a page number stays a figure", () => {
+  const none = new Set();
+  // The s of a possessive is no page.
+  assert.deepEqual(figuresWithoutSource("FEMA's 3,8 liter is lager.", none), ["3,8 liter"]);
+  assert.deepEqual(figuresWithoutSource("The car's 175 Nm is right.", none), ["175 Nm"]);
+  assert.deepEqual(figuresWithoutSource("De auto's 45 liter tank.", none), ["45 liter"]);
+  assert.deepEqual(figuresWithoutSource("It takes 30 s 45 times.", none), ["30 s", "45 times"]);
+  // After the page number: a colon, a bracket, a comma or a dash, and then the value.
+  assert.deepEqual(figuresWithoutSource("De tank is groot (blz. 44: 45 liter).", none), ["45 liter"]);
+  assert.deepEqual(figuresWithoutSource("Volgens p. 84 (55 W) is dat genoeg.", none), ["55 W"]);
+  assert.deepEqual(figuresWithoutSource("Zie pagina 12, 2000 mAh is de capaciteit.", none), ["2000 mAh"]);
+  assert.deepEqual(figuresWithoutSource("Bron: handboek, p. 44 – 45 liter benzine.", none), ["45 liter"]);
+  assert.deepEqual(figuresWithoutSource('Zie regels 33–34 ("123 bij 49 meter").', none), ["123 bij", "49 meter"]);
+  assert.deepEqual(figuresWithoutSource("Pagina: 12 geeft 50 %.", none), ["50 %"]);
+  // Pages after a comma or a dash with a space stay pages when no word of their own follows.
+  assert.deepEqual(figuresWithoutSource("Zie pagina's 12, 14 en 20 van de handleiding, en p. 40 – 41.", none), []);
+  assert.deepEqual(figuresWithoutSource("Zie pagina 12 of 13 voor de 4000 mg.", none), ["4000 mg"]);
+  assert.deepEqual(figuresWithoutSource("Het is 45 liter (p. 44).", none), ["45 liter"]);
 });
 
 test("several sets count: what the lookups showed and what was said in the conversation; a long list is cut", () => {
