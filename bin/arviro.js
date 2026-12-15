@@ -239,7 +239,7 @@ async function evaluate(config, rest, options) {
       const rows = await measurePlaces(arviro, questions);
       print(rows.map(formatPlaces).join("\n"));
       const replayed = saved ? await replayPlaces(arviro, questions, saved, { measured: rows }) : null;
-      if (replayed) print(`\nthe searches of the saved answers, asked again:\n${replayed.map(formatReplay).join("\n")}`);
+      if (replayed?.length) print(`\nthe searches of the saved answers, asked again:\n${formatReplay(replayed)}`);
       const summary = summarizePlaces(rows, replayed);
       print(`\n${formatPlacesSummary(summary)}`);
       print(`places: ${savePlaces(rows, replayed, summary, options.save ? path.resolve(options.save) : path.join(config.dataDir, "evals"))}`);

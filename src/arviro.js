@@ -161,7 +161,7 @@ export function createArviro(config, { embedder = createEmbedder(config.embeddin
       excerpt: item.excerpt,
       read: { source: source.id, path: item.path, offset: item.page || item.lineStart || 1 },
       // For the measure of the search: the place in each half and the size of the passage.
-      ...(deep ? { ranks: { words: item.lexicalRank, meaning: item.semanticRank }, chars: item.chars } : {}),
+      ...(deep ? { ranks: { words: item.lexicalRank, meaning: item.semanticRank, promoted: item.promoted }, passage: item.ordinal, chars: item.chars } : {}),
       // Where else this document matches, each ready to read.
       ...(item.also ? { also: item.also.map((place) => ({ excerpt: place.excerpt, read: { source: source.id, path: item.path, offset: place.page || place.lineStart || 1 } })) } : {}),
     }));

@@ -266,6 +266,9 @@ export function createDocumentSearch(db) {
             // The place in each half of the search, among its candidates, and the size of the passage.
             lexicalRank: ranks.lexical.get(candidate.id) ?? null,
             semanticRank: ranks.semantic.get(candidate.id)?.rank ?? null,
+            // Promoted for a rare word or a document's name, and which passage of its document it is.
+            promoted: promoted.has(candidate.id),
+            ordinal: row.ordinal,
             chars: row.content.length,
             excerpt: row.content.slice(0, 1200),
           });
