@@ -7,6 +7,7 @@ import { normalizeConfig } from "../src/config.js";
 import { createEmbedder, PREFIX } from "../src/embeddings.js";
 import { buildIndex, listDocuments } from "../src/indexer.js";
 import { UserInputError } from "../src/text.js";
+import { formatPlaces, formatPlacesSummary, formatReplay, measurePlaces, replayPlaces, summarizePlaces } from "../src/eval.js";
 import { conceptEmbedder, fixtureConfig, makeFixture } from "./helpers.js";
 
 const fixture = makeFixture();
@@ -94,7 +95,12 @@ test("pathPrefix filters by folder, including the folder of the text copy", asyn
   assert.equal(inText.results.length, 1);
   assert.equal(inText.appliedPathPrefix, "guides/text");
   assert.equal(elsewhere.results.length, 0);
-  assert.match(elsewhere.resultPolicy, /Nothing relevant/);
+  // Nothing in a folder says nothing about the rest of the source.
+  assert.equal(elsewhere.resultPolicy, "Nothing relevant was found in this folder or document with these words. Search it with other words, or search the whole source without `pathPrefix`. Do not repeat this search.");
+  // Nothing in a source: on to another source that could have it, or say so; no leave is asked of the user.
+  const nowhere = await arviro.search({ source: "library", query: "zzzzqqqq xxxxyyyy" });
+  assert.equal(nowhere.results.length, 0);
+  assert.equal(nowhere.resultPolicy, "Nothing relevant was found in this source. If another source could have the answer, search that one. If none could, tell the user that it is not in the library and where you searched. Do not repeat this search.");
   await assert.rejects(arviro.search({ source: "library", query: "radio", pathPrefix: "../wiki" }), UserInputError);
 });
 
@@ -485,5 +491,87 @@ test("the other places of a document stay inside the scope and outside what the 
     const all = await ownArviro.search({ source: "notes", query: "fuel tank receipt" });
     assert.ok(all.results[0].also.length >= 1);
     assert.ok(all.results[0].also.every((place) => place.read.source === "notes" && place.read.path === "fuel-log.md"));
+  });
+});
+
+test("the places measure says where the passage with the answer comes, in the source and inside its document", async () => {
+  await withFixture((own) => {
+    writeCarManual(own);
+    return { config: fixtureConfig(own) };
+  }, async ({ arviro: ownArviro }) => {
+    const manual = "guides/documents/car-manual.pdf";
+    const tank = { source: "library", path: manual, page: 13 };
+    const questions = [
+      // The page with the figure: further down with the question's words than with the heading's.
+      { question: "fuel consumption with a trailer on the motorway", words: ["fuel tank litres", "zzzz qqqq"], places: [tank] },
+      // A line of a text document.
+      { question: "How long should I cool a burn?", places: [{ source: "library", path: "manuals/first-aid.md", line: 9 }] },
+      // A page that is not in the document beside one that is: the best place counts. And a question without a place.
+      { question: "fuel", places: [{ source: "library", path: manual, page: 999 }] },
+      { question: "refuelling", places: [{ source: "library", path: manual, page: 999 }, { source: "library", path: manual, page: 12 }] },
+      { question: "no place" },
+    ];
+    const rows = await measurePlaces(ownArviro, questions);
+    assert.deepEqual(rows.map((row) => row.number), [1, 2, 3, 4]);
+    const [deep, burn, missing, either] = rows;
+    const [asked, heading, nonsense] = deep.wordings;
+    assert.equal(asked.shown, null);
+    assert.ok(asked.document.rank > 2, JSON.stringify(asked));
+    assert.ok(heading.document.rank < asked.document.rank && (heading.shown || heading.also), JSON.stringify(heading));
+    // Without embeddings only the words find it: a place among the candidates of that half, none in the other.
+    assert.ok(heading.document.words >= 1 && heading.document.words <= heading.document.wordsOf);
+    assert.equal(heading.document.meaning, null);
+    assert.equal(heading.document.meaningOf, 0);
+    assert.equal(heading.document.passages, 30);
+    assert.ok(heading.document.chars > 20 && heading.document.chars < 200);
+    assert.ok(heading.source.rank >= heading.document.rank, "other documents can come before it in the source");
+    assert.deepEqual([nonsense.shown, nonsense.also, nonsense.source.rank, nonsense.document.rank, nonsense.document.wordsOf], [null, false, null, null, 0]);
+    assert.deepEqual([burn.wordings[0].shown, burn.wordings[0].source.rank, burn.wordings[0].document.rank, burn.wordings[0].document.words], [1, 1, 1, 1]);
+    assert.equal(missing.wordings[0].document.rank, null);
+    assert.deepEqual(either.wordings[0].place, { source: "library", path: manual, page: 12 });
+    assert.ok(either.wordings[0].shown >= 1);
+    // Nothing of a document's text is in the result, and the same index gives the same numbers.
+    assert.doesNotMatch(JSON.stringify(rows), /47 litres|lukewarm|Switch off the engine/);
+    assert.deepEqual(await measurePlaces(ownArviro, questions), rows);
+
+    // The searches of saved answers, asked again: which of them showed the place.
+    const saved = [
+      { question: "fuel consumption with a trailer on the motorway", model: "m", file: "run.jsonl", run: 2, factsFound: 1, factsTotal: 2, searches: [{ source: "library", query: "fuel consumption trailer" }, { source: "library", query: "fuel tank litres", pathPrefix: manual }, { source: "wiki", query: "fuel" }] },
+      { question: "How long should I cool a burn?", model: "m", factsFound: 1, factsTotal: 1, searches: [{ source: "library", query: "cool a burn" }] },
+      { question: "fuel", model: "m", factsFound: 2, factsTotal: 2, searches: [] },
+      { question: "a question that is not in the list", searches: [{ source: "library", query: "fuel" }] },
+      { question: "no place", searches: [{ source: "library", query: "fuel" }] },
+    ];
+    const replayed = await replayPlaces(ownArviro, questions, saved, { measured: rows });
+    assert.deepEqual(replayed.map((entry) => [entry.number, entry.searches, entry.inside, entry.errors]), [[1, 3, 1, 0], [2, 1, 0, 0], [3, 0, 0, 0]]);
+    // The search inside the manual showed the page; the search of the other source could not.
+    assert.ok(replayed[0].shown >= 1 && replayed[0].shown + replayed[0].also <= 2, JSON.stringify(replayed[0]));
+    assert.deepEqual([replayed[1].shown, replayed[1].also, replayed[2].shown, replayed[2].also], [1, 0, 0, 0]);
+    assert.deepEqual([replayed[0].file, replayed[0].run, replayed[0].right, replayed[1].right, replayed[2].right], ["run.jsonl", 2, false, true, true]);
+    // On the screen one line per question; a second answer to a question joins its line.
+    assert.match(formatReplay([...replayed, replayed[1]]), /^ {2}1\. {2}1 answer, 3 searches \(1 inside a document, 1 empty\): the place among the results in 1, among the results or the other places in 1 {2}fuel consumption.*\n {2}2\. {2}2 answers, 2 searches \(0 inside a document, 0 empty\): the place among the results in 2, among the results or the other places in 2 {2}How long.*\n {2}3\. {2}1 answer, 0 searches/);
+
+    const summary = summarizePlaces(rows, replayed);
+    assert.equal(summary.questions, 4);
+    assert.deepEqual([summary.question.screen, summary.question.notFound, summary.question.noMeaning, summary.anyWording.notFound], [2, 1, 4, 1]);
+    assert.ok(summary.anyWording.screenOrAlso >= 3 && summary.anyWording.documentFirst10 === 3);
+    // The search of the other source found nothing: an empty result, where the model has to decide what to do next.
+    assert.deepEqual(replayed.map((entry) => entry.empty), [1, 0, 0]);
+    assert.deepEqual(summary.replay, { answers: 3, shown: 2, shownOrAlso: 2, never: 1, searches: 4, emptySearches: 1, answersWithEmpty: 1, scored: 3,
+      // Shown and wrong is the model's miss; not shown and right did not need the place.
+      byResults: { shownRight: 1, shownWrong: 1, notShownRight: 1, notShownWrong: 0 }, byResultsOrAlso: { shownRight: 1, shownWrong: 1, notShownRight: 1, notShownWrong: 0 } });
+    assert.match(formatPlaces(burn), /^ {2}2\. {2}screen 1 +source 1\*? \(words 1\/\d+, meaning -\/0\) +document 1\*? of \d+ \(words 1\/\d+, meaning -\/0, \d+ chars\) +How long should I cool a burn\?$/);
+    assert.match(formatPlaces(deep), /\n {6}screen (?:\d|\+ \(other place\)) +source \d+\*? .* document \d\*? of 30 .*other words: fuel tank litres\n {6}screen - +source - \(words -\/0, meaning -\/0\) +document - of 30 /);
+    assert.match(formatPlacesSummary(summary), /^4 questions with a place\n +first screen +or other place +doc first 5 +doc first 10 +not found +no words +no meaning\nthe question's words +2 /);
+    assert.match(formatPlacesSummary(summary), /\nreplayed: 3 saved answers with 4 searches; the place was among the results of a search in 2, among the results or the other places in 2, in neither in 1\n {2}\(the searches are asked of the index and the program as they are now: answers saved by a version without other places were not shown them\)\n {2}1 of the searches come back empty, in 1 of the answers\n {2}of the 3 answers with facts \("right" is all its facts\):\n {2}by the results +shown and right +1 +shown and wrong +1 +not shown and right +1 +not shown and wrong +0\n {2}by the results or other places +shown and right +1 /);
+    // A passage that was promoted for a rare word is marked, and the passage of the document is named.
+    assert.equal(typeof heading.document.passage, "number");
+    assert.equal(typeof heading.document.promoted, "boolean");
+
+    // The public scope does not measure a private source.
+    const hidden = await measurePlaces(ownArviro, [{ question: "notes", places: [{ source: "wiki", path: "people.md", line: 1 }] }], { scope: "public" });
+    assert.match(hidden[0].wordings[0].error, /source/i);
+    assert.equal(hidden[0].wordings[0].shown, null);
+    assert.equal((await replayPlaces(ownArviro, [{ question: "notes", places: [{ source: "wiki", path: "people.md", line: 1 }] }], [{ question: "notes", searches: [{ source: "wiki", query: "people" }] }], { scope: "public" }))[0].errors, 1);
   });
 });

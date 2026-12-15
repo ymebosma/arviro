@@ -1145,6 +1145,37 @@ test("arviro eval asks each model the questions through the chat and measures th
   });
   assert.equal(wrong.code, 2);
   assert.match(wrong.stderr, /--runs is a whole number from 1 to 20/);
+  // --places: where the passage with the answer comes in a search; no model is asked.
+  ollama.chats.length = 0;
+  const places = await new Promise((resolve) => {
+    execFile(process.execPath, [cli, "eval", questions, "--config", configPath, "--places"], { timeout: 60_000 }, (error, out, err) => resolve({ code: error?.code ?? 0, stdout: out, stderr: err }));
+  });
+  assert.equal(places.code, 2);
+  assert.match(places.stderr, /No question has a "place"/);
+  const placed = path.join(fixture.root, "eval-places.json");
+  fs.writeFileSync(placed, JSON.stringify([{ question: "How long should I cool a burn?", words: ["bandages"], place: { source: "library", path: "manuals/first-aid.md", line: 9 } }]));
+  const measured = await new Promise((resolve) => {
+    execFile(process.execPath, [cli, "eval", placed, "--config", configPath, "--places"], { timeout: 60_000 }, (error, out, err) => resolve({ code: error?.code ?? 0, stdout: out, stderr: err }));
+  });
+  assert.equal(measured.code, 0, measured.stderr);
+  assert.match(measured.stdout, /^ {2}1\. {2}screen 1 +source 1\*? \(words 1\/1, meaning -\/0\) +document 1\*? of 1 \(words 1\/1, meaning -\/0, \d+ chars\) +How long should I cool a burn\?\n {6}screen 1 .* other words: bandages\n\n1 question with a place\n/);
+  assert.match(measured.stdout, /\nthe question's words +1 +1 +1 +1 +0 +0 +1\nany of the wordings +1 +1 +1 +1 +0 +0 +1\nplaces: .*-places\.jsonl\n$/);
+  const placesFile = measured.stdout.trim().split("\n").at(-1).slice("places: ".length);
+  const placesLines = fs.readFileSync(placesFile, "utf8").trim().split("\n").map((line) => JSON.parse(line));
+  assert.equal(placesLines[0].places.questions, 1);
+  assert.deepEqual(placesLines.slice(1).map((line) => [line.number, line.wordingNumber, line.shown, line.document.rank]), [[1, 0, 1, 1], [1, 1, 1, 1]]);
+  // With the saved answers of a run: the searches the model made, asked again.
+  const replayedRun = await new Promise((resolve) => {
+    execFile(process.execPath, [cli, "eval", placed, "--config", configPath, "--places", "--replay", path.join(saveTo, fs.readdirSync(saveTo)[0]), "--save", path.join(fixture.root, "eval-places")], { timeout: 60_000 }, (error, out, err) => resolve({ code: error?.code ?? 0, stdout: out, stderr: err }));
+  });
+  assert.equal(replayedRun.code, 0, replayedRun.stderr);
+  assert.match(replayedRun.stdout, /\nthe searches of the saved answers, asked again:\n {2}1\. {2}1 answer, 1 searches \(0 inside a document, 0 empty\): the place among the results in 1, among the results or the other places in 1 {2}How long/);
+  assert.match(replayedRun.stdout, /\nreplayed: 1 saved answers with 1 searches; the place was among the results of a search in 1, /);
+  assert.match(replayedRun.stdout, /\n {2}\(the searches are asked of the index and the program as they are now/);
+  const replayLine = fs.readFileSync(replayedRun.stdout.trim().split("\n").at(-1).slice("places: ".length), "utf8").trim().split("\n").map((line) => JSON.parse(line)).find((line) => line.replay);
+  assert.match(replayLine.file, /chatty_latest\.jsonl$/);
+  assert.equal(replayLine.shown, 1);
+  assert.equal(ollama.chats.length, 0);
   // The check round (chat.check, by default after a "not found" answer): the line and the table show what it changed.
   const checkedRun = await new Promise((resolve) => {
     execFile(process.execPath, [cli, "eval", questions, "--config", configPath, "--model", "checker", "--save", path.join(fixture.root, "eval-check")], { timeout: 60_000 }, (error, out, err) => resolve({ code: error?.code ?? 0, stdout: out, stderr: err }));

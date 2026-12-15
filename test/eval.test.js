@@ -30,6 +30,25 @@ test("eval questions are read and checked", () => {
   assert.ok(loadEvalQuestions(example).length >= 5);
 });
 
+test("a question can name the place of its answer and other wordings, for --places", () => {
+  const [paged, lined, plain] = loadEvalQuestions(write("places.json", [
+    { question: "How large is the tank?", words: ["fuel tank litres", " "], place: { source: "library", path: "guides/car.pdf", page: 13 } },
+    { question: "How long to cool a burn?", place: { source: "library", path: "manuals/first-aid.md", line: 9 } },
+    "No place here",
+  ]));
+  assert.deepEqual(paged.places, [{ source: "library", path: "guides/car.pdf", page: 13 }]);
+  assert.deepEqual(paged.words, ["fuel tank litres"]);
+  assert.deepEqual(lined.places, [{ source: "library", path: "manuals/first-aid.md", line: 9 }]);
+  assert.equal(plain.places, undefined);
+  assert.equal(plain.words, undefined);
+  // Several places that are all right.
+  const [twice] = loadEvalQuestions(write("two-places.json", [{ question: "Where is it?", place: [{ source: "library", path: "a.pdf", page: 3 }, { source: "library", path: "b.md", line: 40 }] }]));
+  assert.deepEqual(twice.places, [{ source: "library", path: "a.pdf", page: 3 }, { source: "library", path: "b.md", line: 40 }]);
+  for (const place of [{ source: "library", path: "a.pdf" }, { source: "library", page: 3 }, { path: "a.pdf", page: 3 }, { source: "library", path: "a.pdf", page: "3" }, { source: "library", path: "a.pdf", page: 3, line: 4 }, { source: "library", path: "a.pdf", page: 0 }, "a.pdf", [{ source: "library", path: "a.pdf" }]]) {
+    assert.throws(() => loadEvalQuestions(write("bad-place.json", [{ question: "Where is it?", place }])), /"place" is/);
+  }
+});
+
 test("facts are found whatever the case and accents; not-found answers are recognised", () => {
   assert.deepEqual(factsIn("Koel de brandwond TIEN minuten met lauw water.", [["ten minutes", "tien minuten"], ["lauw"], ["ijs"]]), [["ten minutes", "tien minuten"], ["lauw"]]);
   assert.deepEqual(factsIn("Café crème", [["cafe creme"]]), [["cafe creme"]]);
@@ -53,6 +72,14 @@ test("facts are found whatever the case and accents; not-found answers are recog
   assert.equal(asksBack('Bedoel je de stad of de kaas?"'), true);
   assert.equal(asksBack("Kook het water. Wil je meer weten? Lees dan verder."), false);
   assert.equal(asksBack(""), false);
+  // A question to the user with one more sentence behind it, as measured on the owner's library: the model asks
+  // leave to search another source and says why.
+  const leave = "Ik heb in de offline naslagbibliotheek gezocht, maar daar staat geen handleiding over het maken van een zuurdesemstarter.\n\nWil je dat ik in de Engelstalige kook-vraag-en-antwoordendatabase (Cooking Q&A) zoek? Daar staan vaak praktische instructies voor zuurdesem (sourdough starter).";
+  assert.equal(asksBack(leave), true);
+  assert.equal(askedInstead(leave, { expect: "answer", facts: [["flour"], ["water"]] }, 0), true);
+  assert.equal(asksBack("Het staat er niet in.\n\nWil je dat ik verder zoek? Dat kan in de kookbron. Of in Wikibooks."), false, "two sentences after the question");
+  assert.equal(asksBack("Kook het water tien minuten.\n\nDat is genoeg. Wil je meer weten? Lees dan de gids."), false, "the question does not open the paragraph");
+  assert.equal(asksBack(`Wil je dat ik verder zoek? ${"Daar staat veel over dit onderwerp en nog meer ".repeat(6)}`), false, "what follows is longer than a sentence");
   // Asked back instead of answering, or an answer with an offer at the end (the sourdough question on the Mac).
   const withFacts = { expect: "answer", facts: [["flour"], ["water"], ["salt"]] };
   const offer = "Mix flour, water and salt, and let it rise overnight. Wil je ook weten hoe je de starter bewaart?";

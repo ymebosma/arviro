@@ -145,12 +145,14 @@ export function createDocumentSearch(db) {
    * @param {string|null} options.pathPrefix  only this folder (or this exact file)
    * @param {number|null} options.minSemanticScore  passages without a literal term match need at least this similarity
    * @param {string[]} options.excludePaths  documents (by path) to leave out
+   * @param {boolean} options.explain  for a measure of the search (`arviro eval --places`): no limit per document,
+   *   and with the results how many candidates each half gave and how many passages were searched
    * @param {number} options.otherPlaces  for the first documents of the results, name at most this many other
    *   places in the document that match (`also` of the document's first result: { page, lineStart, excerpt })
    * @returns {{ results: object[], embeddingMismatch: boolean }}  embeddingMismatch: the index holds no
    *   embeddings of the query vector's size, so only literal matches were used
    */
-  function search({ query, queryVector = null, limit = 8, corpora = [], pathPrefix = null, minSemanticScore = null, excludePaths = [], otherPlaces = 0 }) {
+  function search({ query, queryVector = null, limit = 8, corpora = [], pathPrefix = null, minSemanticScore = null, excludePaths = [], otherPlaces = 0, explain = false }) {
     const queryTerms = tokensFor(query);
     const filters = [];
     const filterValues = [];
@@ -233,7 +235,7 @@ export function createDocumentSearch(db) {
       // The limit per document keeps one long document from filling the results. A search in one document only
       // (its path as the folder, or a source with a single document) has nothing to keep room for.
       const searched = Number(db.prepare(`SELECT count(*) AS n FROM (SELECT 1 FROM sources s${filters.length ? ` WHERE ${filters.join(" AND ")}` : ""} LIMIT 2)`).get(...filterValues).n);
-      const perDocumentLimit = searched === 1 ? limit : MAX_PASSAGES_PER_DOCUMENT;
+      const perDocumentLimit = searched === 1 || explain ? limit : MAX_PASSAGES_PER_DOCUMENT;
 
       /** The results with these passages promoted, and the ids of the documents among them. */
       const assemble = (promoted) => {
@@ -261,6 +263,13 @@ export function createDocumentSearch(db) {
             lexicalMatch,
             matchedTerms: matchedTerms.slice(0, 5),
             semanticScore: candidate.similarity == null ? null : Number(candidate.similarity.toFixed(4)),
+            // The place in each half of the search, among its candidates, and the size of the passage.
+            lexicalRank: ranks.lexical.get(candidate.id) ?? null,
+            semanticRank: ranks.semantic.get(candidate.id)?.rank ?? null,
+            // Promoted for a rare word or a document's name, and which passage of its document it is.
+            promoted: promoted.has(candidate.id),
+            ordinal: row.ordinal,
+            chars: row.content.length,
             excerpt: row.content.slice(0, 1200),
           });
           if (results.length >= limit) break;
@@ -303,7 +312,12 @@ export function createDocumentSearch(db) {
           if (places.length) first.also = places;
         }
       }
-      return { results: found.results.map(({ id, sourceId, ...result }) => result), embeddingMismatch };
+      const explained = explain ? {
+        lexicalCandidates: ranks.lexical.size,
+        semanticCandidates: ranks.semantic.size,
+        passages: Number(db.prepare(`SELECT count(*) AS n FROM chunks c JOIN sources s ON s.id=c.source_id${filters.length ? ` WHERE ${filters.join(" AND ")}` : ""}`).get(...filterValues).n),
+      } : null;
+      return { results: found.results.map(({ id, sourceId, ...result }) => result), embeddingMismatch, ...(explained ? { explain: explained } : {}) };
     } finally {
       db.exec("COMMIT");
     }

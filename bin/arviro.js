@@ -7,7 +7,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { createArviro } from "../src/arviro.js";
 import { ConfigError, loadConfig, userBinDir } from "../src/config.js";
 import { createEmbedder } from "../src/embeddings.js";
-import { evalSettings, formatRow, formatSettings, formatSummary, loadEvalQuestions, MAX_RUNS, runEval, saveEval } from "../src/eval.js";
+import { evalSettings, formatPlaces, formatPlacesSummary, formatReplay, formatRow, formatSettings, formatSummary, loadEvalQuestions, loadSavedRows, MAX_RUNS, measurePlaces, replayPlaces, runEval, saveEval, savePlaces, summarizePlaces } from "../src/eval.js";
 import { createGuard } from "../src/guard.js";
 import { startHttpServer } from "../src/http.js";
 import { buildIndex } from "../src/indexer.js";
@@ -21,7 +21,7 @@ import { installKiwixTools } from "../src/tools.js";
 import { installSearxng, searxngInstalled } from "../src/searxng.js";
 
 const VERSION = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8")).version;
-const FLAGS = new Set(["public", "full", "force", "no-index", "no-open", "help", "version", "web"]);
+const FLAGS = new Set(["public", "full", "force", "no-index", "no-open", "help", "version", "web", "places"]);
 const USAGE = `Arviro ${VERSION}: search and read your offline library through MCP.
 
 Usage: arviro <command> [options]
@@ -38,6 +38,8 @@ Usage: arviro <command> [options]
   service uninstall          undo that
   service status             show whether the service is installed
   eval <questions.json>      ask a list of questions to chat models and measure the answers  [--model a,b] [--runs <n>] [--web] [--save <folder>]
+                             --places: without a model, where the passage with the answer comes in a search (questions with a "place");
+                             with --replay <answers.jsonl,...> also for the searches of saved answers
   library status             show the ZIM files and map extracts in the library and how old they are
   library check [name...]    ask the download servers whether newer editions exist, and Ollama's library
                              whether it has newer versions of the models in Ollama
@@ -228,6 +230,24 @@ async function evaluate(config, rest, options) {
   const [file] = rest;
   if (!file) throw new UserInputError("Usage: arviro eval <questions.json> [--model a,b] [--runs <n>] [--web] [--save <folder>]. examples/eval.example.json shows the format.");
   const questions = loadEvalQuestions(file);
+  // --places: where the passage with the answer comes in a search, without a model.
+  if (options.places || options.replay) {
+    if (!questions.some((item) => item.places)) throw new UserInputError("No question has a \"place\" ({ source, path, page or line }): --places has nothing to measure.");
+    const saved = options.replay ? loadSavedRows(String(options.replay).split(",").map((name) => path.resolve(name.trim())).filter(Boolean)) : null;
+    const arviro = createArviro(config, { log });
+    try {
+      const rows = await measurePlaces(arviro, questions);
+      print(rows.map(formatPlaces).join("\n"));
+      const replayed = saved ? await replayPlaces(arviro, questions, saved, { measured: rows }) : null;
+      if (replayed?.length) print(`\nthe searches of the saved answers, asked again:\n${formatReplay(replayed)}`);
+      const summary = summarizePlaces(rows, replayed);
+      print(`\n${formatPlacesSummary(summary)}`);
+      print(`places: ${savePlaces(rows, replayed, summary, options.save ? path.resolve(options.save) : path.join(config.dataDir, "evals"))}`);
+    } finally {
+      arviro.close();
+    }
+    return 0;
+  }
   const models = String(options.model || config.chat.model || "").split(",").map((name) => name.trim()).filter(Boolean);
   if (!models.length) throw new UserInputError("Name the model(s) to ask: --model qwen3:8b,granite4.2:8b (or set chat.model).");
   const runs = options.runs === undefined ? 1 : Number(options.runs);
