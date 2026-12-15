@@ -62,7 +62,9 @@ function renderMarkdown(text) {
  */
 export function createChatView({ list, quiet = false, labels = {}, shown = (text) => text, onBusy = () => {}, onUnauthorized = () => {}, onChange = () => {} }) {
   const words = { ...LABELS, ...labels };
-  const view = { history: [], busy: false };
+  // `documents`: the pages and documents the lookups of this conversation showed, by their path, with their title:
+  // what `shown` needs to put a title where an answer writes a path.
+  const view = { history: [], busy: false, documents: new Map() };
   let controller = null;
   // A turn that still runs when the page is emptied belongs to the conversation before it.
   let generation = 0;
@@ -101,12 +103,14 @@ export function createChatView({ list, quiet = false, labels = {}, shown = (text
     controller?.abort();
     generation += 1;
     view.history = [];
+    view.documents = new Map();
     list.replaceChildren();
   };
 
-  /** Shows an earlier conversation: what the user and the assistant wrote. */
-  view.show = (messages) => {
+  /** Shows an earlier conversation: what the user and the assistant wrote, with the documents its lookups showed. */
+  view.show = (messages, documents = {}) => {
     view.reset();
+    view.documents = new Map(Object.entries(documents));
     for (const message of messages) {
       if (message.role === "user") addBubble("user", message.content);
       else if (message.role === "assistant" && message.content) setAnswer(addBubble("assistant"), message.content);
@@ -219,7 +223,16 @@ export function createChatView({ list, quiet = false, labels = {}, shown = (text
         if (quiet) workBlock().append(el("div", { class: "muted", text: event.text }));
         else bubble.before(el("div", { class: "msg note muted", text: event.text }));
       }
-      else if (event.type === "turn") { showSources(bubble, event); }
+      else if (event.type === "turn") {
+        showSources(bubble, event);
+        // What the lookups showed is known now: the answer is shown once more, with titles for the paths in it.
+        const before = view.documents.size;
+        for (const item of [...(event.read || []), ...(event.seen || [])]) if (item.path && item.title) view.documents.set(item.path, { title: item.title, source: item.source });
+        if (view.documents.size > before && bubble.isConnected && bubble.dataset.raw) {
+          setAnswer(bubble, bubble.dataset.raw);
+          onChange(view.history);
+        }
+      }
       else if (event.type === "error") { addBubble("error", event.message); }
     };
     try {
