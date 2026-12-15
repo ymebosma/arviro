@@ -6,15 +6,21 @@ import { createDocumentSearch } from "./documents.js";
 import { createEmbedder, PREFIX } from "./embeddings.js";
 import { buildEvidence } from "./evidence.js";
 import { createKiwix } from "./kiwix.js";
-import { TOOL_READ } from "./names.js";
+import { TOOL_READ, TOOL_SEARCH } from "./names.js";
 import { createOsmSearch } from "./osm.js";
 import { createSearxng } from "./searxng.js";
 import { readDocument } from "./reader.js";
 import { guessLanguage, languageName, normalizeComparable, normalizePathPrefix, ServiceError, UserInputError } from "./text.js";
 import { createWeb, WEB_SOURCE } from "./web.js";
 
+// A search names at most this many other places of a document (`also`).
+const OTHER_PLACES = 4;
+
 const POLICY = Object.freeze({
   found: `These results are locations, not answers. If the excerpt is not enough, read only the single most relevant result with ${TOOL_READ}, passing its \`read\` arguments unchanged.`,
+  // Added when a result names other places of its document. A long manual holds the answer on another page than
+  // the two passages a search shows; without this a model took "not in this passage" for "not in this document".
+  also: `A result's \`also\` lists other places in the same document that match. When the passage does not have the answer, it can stand elsewhere in that document: read the place under \`also\` that fits best, passing its \`read\` arguments unchanged, or search inside the document: call ${TOOL_SEARCH} again with \`pathPrefix\` set to the result's \`read.path\`.`,
   foundConversation: `These results are earlier conversations, not documents. What the user said in them is theirs; an earlier answer of the assistant is not proof: check a fact from it in another source. If the excerpt is not enough, read only the single most relevant result with ${TOOL_READ}, passing its \`read\` arguments unchanged.`,
   foundMaps: "Copy names, coordinates and distances exactly as given; do not calculate distances yourself.",
   none: "Nothing relevant was found in this source. Treat that as the result: tell the user it is not in this source. Do not keep trying synonyms, translations or other sources unless the user asks.",
@@ -122,6 +128,8 @@ export function createArviro(config, { embedder = createEmbedder(config.embeddin
     // Embeddings of another model cannot be compared with the question's embedding.
     const sameModel = !embedder.enabled || readMeta(db).model === embedder.model;
     const queryVector = sameModel ? await embedQuery(retrievalQuery, warnings) : null;
+    // A source that keeps conversations (chat.remember) says so with every result.
+    const remembered = Object.values(config.chat.remember).includes(source.id);
     const run = (activePrefix) => documents.search({
       query: retrievalQuery,
       queryVector,
@@ -130,6 +138,8 @@ export function createArviro(config, { embedder = createEmbedder(config.embeddin
       pathPrefix: activePrefix || null,
       minSemanticScore: config.search.minSemanticScore,
       excludePaths: exclude.filter((item) => item.source === source.id).map((item) => item.path),
+      // A conversation that was kept is short; its other places say little.
+      otherPlaces: remembered ? 0 : OTHER_PLACES,
     });
     let found = run(prefix);
     if (!found.results.length && inferred) {
@@ -137,8 +147,6 @@ export function createArviro(config, { embedder = createEmbedder(config.embeddin
       found = run("");
     }
     if (!sameModel || found.embeddingMismatch) warnings.push(WARNING.staleIndex);
-    // A source that keeps conversations (chat.remember) says so with every result.
-    const remembered = Object.values(config.chat.remember).includes(source.id);
     const results = found.results.map((item) => ({
       title: item.title,
       kind: remembered ? "conversation" : item.kind,
@@ -146,9 +154,11 @@ export function createArviro(config, { embedder = createEmbedder(config.embeddin
       ...(item.lines ? { lines: item.lines } : {}),
       excerpt: item.excerpt,
       read: { source: source.id, path: item.path, offset: item.page || item.lineStart || 1 },
+      // Where else this document matches, each ready to read.
+      ...(item.also ? { also: item.also.map((place) => ({ excerpt: place.excerpt, read: { source: source.id, path: item.path, offset: place.page || place.lineStart || 1 } })) } : {}),
     }));
     const evidence = buildEvidence(query, found.results.map((item) => ({ source: source.id, title: item.title, path: item.path })));
-    return { results, evidence, appliedPathPrefix: prefix || null, policy: !results.length ? POLICY.none : remembered ? POLICY.foundConversation : POLICY.found };
+    return { results, evidence, appliedPathPrefix: prefix || null, policy: !results.length ? POLICY.none : remembered ? POLICY.foundConversation : results.some((item) => item.also) ? `${POLICY.found} ${POLICY.also}` : POLICY.found };
   }
 
   async function searchKiwix(source, query, limit, warnings) {

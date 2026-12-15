@@ -172,6 +172,18 @@ function startFakeOllama() {
           line({ role: "assistant", content: "Cool it (manuals/first-aid.md, library/manuals/first-aid.md, manuals/made-up.md).\n\nSources: First aid at home; Imaginary Guide (library)" });
           return finish();
         }
+        // "counter" searches once and then gives figures that no result showed, beside one the user gave.
+        if (request.model === "counter") {
+          // Asked to check, it takes the figures out when they are named, and only then.
+          const check = request.messages.find((message) => message.role === "user" && String(message.content).startsWith("(Note from Arviro, not the user: check your answer"));
+          if (check) {
+            line({ role: "assistant", content: /"20 minutes", "15 °C" stand in none of them and not in the question\./.test(check.content) ? "Cool it for ten minutes (manuals/first-aid.md)." : "No figures were named." });
+            return finish();
+          }
+          if (last.role === "user") return search(last.content);
+          line({ role: "assistant", content: "Cool it for 20 minutes with water of 15 °C, also for a child of 12 (manuals/first-aid.md)." });
+          return finish();
+        }
         // A "slow" model thinks forever: the connection stays open until the client gives up.
         if (request.model === "slow") return line({ role: "assistant", content: "", thinking: "Hmm" });
         // A "looping" model thinks until num_predict cuts it off, without any answer.
@@ -742,6 +754,7 @@ test("the chat helps small models: a last round without tools, a second try, a t
     assert.ok(ollama.chats[1].tools, "the rounds before the last have tools");
     assert.equal(ollama.chats[2].tools, undefined, "the last round has none");
     assert.match(ollama.chats[2].messages.at(-1).content, /^\(Note from Arviro, not the user: you have used all library lookups/);
+    assert.match(ollama.chats[2].messages.at(-1).content, /only when a passage you got states it\. .*say that you did not find it and where you looked; do not fill it in from memory\. Do not call any more tools\.\)$/);
     assert.equal(answerOf(searcher.events), "Final answer from what I found.");
     assert.ok(!searcher.events.some((event) => event.type === "message" && /Note from Arviro/.test(event.message.content)), "the note is not kept in the conversation");
 
@@ -755,7 +768,7 @@ test("the chat helps small models: a last round without tools, a second try, a t
     const third = ollama.chats.at(-1);
     assert.equal(third.tools, undefined);
     assert.equal(third.think, false);
-    assert.match(third.messages.at(-1).content, /^\(Note from Arviro, not the user: you cannot look anything else up[\s\S]*lukewarm running water/);
+    assert.match(third.messages.at(-1).content, /^\(Note from Arviro, not the user: you cannot look anything else up[\s\S]*do not fill it in from memory\.\)\n\n[\s\S]*lukewarm running water/);
     assert.equal(rescued.events.find((event) => event.type === "turn").rescued, true);
 
     // Thinking past chat.thinkBudget is stopped; the model goes on without thinking and may still search.
@@ -803,6 +816,15 @@ test("the chat helps small models: a last round without tools, a second try, a t
     const turn = citer.events.find((event) => event.type === "turn");
     assert.deepEqual(turn.unverified, ["manuals/made-up.md", "Imaginary Guide (library)"]);
     assert.match(answerOf(citer.events), /\[Arviro did not find "manuals\/made-up\.md", "Imaginary Guide \(library\)" among the documents searched or read in this conversation/);
+    assert.deepEqual(turn.figures, []);
+    assert.equal(turn.ranOut, false);
+
+    // Figures that no lookup showed and the user did not give are counted for `arviro eval`; the answer stays as it is.
+    const counter = await chatTurn(other.url, { messages: [{ role: "user", content: "How long should I cool a burn of a child of 12?" }], model: "counter" });
+    assert.deepEqual(counter.events.find((event) => event.type === "turn").figures, ["20 minutes", "15 °C"]);
+    assert.doesNotMatch(answerOf(counter.events), /Arviro/);
+    // A turn whose lookups ran out says so.
+    assert.equal(searcher.events.find((event) => event.type === "turn").ranOut, true);
   } finally {
     await other.close();
   }
@@ -848,6 +870,15 @@ test("the check round: the model compares its answer with what it found, and the
   }
   const always = await startServer({}, { chat: { url: ollama.url(), model: "chatty:latest", check: "always" } });
   try {
+    // Figures of the first answer that no lookup showed are named in the request of the check, after its own words.
+    ollama.chats.length = 0;
+    const counted = await ask(always.url, "counter", "How long should I cool a burn of a child of 12?");
+    assert.equal(answerOf(counted.events), "Cool it for ten minutes (manuals/first-aid.md).");
+    assert.match(counted.events.find((event) => event.type === "note").text, /asked to check its answer.* Numbers that no lookup showed were pointed out: 20 minutes, 15 °C\.$/);
+    const request = ollama.chats.at(-1).messages.find(isCheck).content;
+    assert.match(request, /do not mention this check\.\) \(Arviro compared the numbers in your answer with the passages you got: "20 minutes", "15 °C" stand in none of them and not in the question\. Look them up once more, and give a number only as a passage states it; leave out a number that no passage states\.\)$/);
+    assert.deepEqual(turnOf(counted.events).figures, []);
+    assert.equal(turnOf(counted.events).checkChanged, true);
     // The same answer again: checked, not changed.
     ollama.chats.length = 0;
     const right = await ask(always.url, "checker-right");
@@ -1085,8 +1116,8 @@ test("arviro eval asks each model the questions through the chat and measures th
   assert.match(stdout, /\nciter\n +1\. .*MADE-UP SOURCE: manuals\/made-up\.md; Imaginary Guide \(library\)/);
   assert.match(stdout, /\nrescuer\n +1\. .*second try/);
   assert.match(stdout, /\nmodel +questions +answered +facts +searched +right source/);
-  assert.match(stdout, /\nciter +2 +2 +0% +100% +50% +0% +- +0 +4 +1 +0 +0 +0 +0 /);
-  assert.match(stdout, /\nrescuer +2 +2 +50% +100% +50% +0% +- +0 +0 +1 +0 +2 +0 +0 /);
+  assert.match(stdout, /\nciter +2 +2 +0% +100% +50% +0% +- +0 +4 +0 +0 +1 +0 +0 +0 +0 /);
+  assert.match(stdout, /\nrescuer +2 +2 +50% +100% +50% +0% +- +0 +0 +0 +0 +1 +0 +2 +0 +0 /);
   const files = fs.readdirSync(saveTo).sort();
   assert.equal(files.length, 3);
   const lines = fs.readFileSync(path.join(saveTo, files.find((name) => name.endsWith("-citer.jsonl"))), "utf8").trim().split("\n").map((line) => JSON.parse(line));

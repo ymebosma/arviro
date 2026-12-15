@@ -78,15 +78,18 @@ test("the summary counts per model, and the lines say what went wrong", () => {
     { question: "c", model: "m", searched: ["wikipedia", "wikipedia", "wikipedia", "library"], reads: 0, answer: "not found", askedBack: false, seconds: 3, factsFound: 0, factsTotal: 0, missing: [], rightSource: null, notFoundOk: true, empty: false, unverified: [], rescued: false, thinkCut: false },
   ];
   rows[1].askedBack = true;
+  // A figure that no lookup showed, and a question for which the lookups ran out.
+  Object.assign(rows[0], { figures: ["55 l", "240 kPa"], ranOut: true });
   const summary = summarize("m", rows);
-  assert.deepEqual(summary, { model: "m", questions: 3, errors: 0, answered: 2, facts: 67, searched: 100, rightSource: 100, read: 50, notFound: 100, madeUpSources: 1, repeatedSearches: 1, searchesAverage: 2, askedBack: 1, rescued: 1, thinkCut: 1, reasked: 1, checked: 0, checkChanged: 0, checkSetAside: 0, factsBeforeCheck: 67, made: 0, madeOk: null, secondsAverage: 3 });
+  assert.deepEqual(summary, { model: "m", questions: 3, errors: 0, answered: 2, facts: 67, searched: 100, rightSource: 100, read: 50, notFound: 100, madeUpSources: 1, ownFigures: 1, ranOut: 1, repeatedSearches: 1, searchesAverage: 2, askedBack: 1, rescued: 1, thinkCut: 1, reasked: 1, checked: 0, checkChanged: 0, checkSetAside: 0, factsBeforeCheck: 67, made: 0, madeOk: null, secondsAverage: 3 });
   const table = formatSummary([{ model: "m", run: 1, rows, summary }]);
   assert.match(table, /^model +questions +answered +facts/);
   assert.match(table, /thinking cut +asked again +seconds$/m);
-  assert.match(table, /\nm +3 +2 +67% +100% +100% +50% +100% +1 +1 +2 +1 +1 +1 +1 +3$/);
+  assert.match(table, /\nm +3 +2 +67% +100% +100% +50% +100% +1 +1 +1 +1 +2 +1 +1 +1 +1 +3$/);
   assert.match(formatRow(rows[2], 2), /searched wikipedia x3, library +MANY SEARCHES \(4\)/);
   assert.match(formatRow(rows[1], 1), /ASKED BACK/);
   assert.match(formatRow(rows[0], 0), /searched library x2 +REPEATED SEARCH x1 +read 1/);
+  assert.match(formatRow(rows[0], 0), /figures no lookup showed: 55 l; 240 kPa +lookups ran out/);
   const long = formatRow({ ...rows[1], unverified: ["A".repeat(100), "b", "c", "d", "e"] }, 1);
   assert.match(long, /MADE-UP SOURCE: A{57}\.\.\.; b; c \(\+2\)/);
   assert.match(formatRow(rows[1], 1), /^ {2}2\. +4s +facts 0\/1 \(missing: lukewarm\) +ASKED BACK +NO ANSWER +MADE-UP SOURCE: made-up\.md +second try +thinking cut +asked again +b$/);
@@ -109,8 +112,8 @@ test("several runs of a model give the mean and the range per column, and a file
   const other = { model: "n", run: 1, rows: runs[1], summary: summarize("n", runs[1]) };
   const table = formatSummary([...results, other]).split("\n");
   assert.match(table[0], /^model +runs +questions +answered +facts/);
-  assert.match(table[1], /^m +3 +2 +2 +75% \(50-100\) +100% +- +100% +- +0 +0\.3 \(0-1\) +1 +0 +0 +0 +0 +2\.5 \(2-3\.5\)$/);
-  assert.match(table[2], /^n +1 +2 +2 +50% +100% +- +100% +- +0 +0 +1 +0 +0 +0 +0 +2$/);
+  assert.match(table[1], /^m +3 +2 +2 +75% \(50-100\) +100% +- +100% +- +0 +0\.3 \(0-1\) +0 +0 +1 +0 +0 +0 +0 +2\.5 \(2-3\.5\)$/);
+  assert.match(table[2], /^n +1 +2 +2 +50% +100% +- +100% +- +0 +0 +0 +0 +1 +0 +0 +0 +0 +2$/);
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), "arviro-eval-"));
   try {
     const files = saveEval([...results, other], folder, "stamp").map((file) => path.basename(file));

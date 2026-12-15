@@ -73,7 +73,7 @@ export function createMcpServer(arviro, { scope = "all", guard, sessionKey = sco
     inputSchema: {
       query: z.string().min(2).max(500).describe("The user's full question in their own words. Do not add guessed terms. A source marked \"(in English)\" or another language is searched in that language from the first call: translate the question for it."),
       source: z.enum(allIds).describe(`The one source that fits the question:\n${sourceList}`),
-      pathPrefix: blank(z.string().max(240).optional()).describe("Optional folder filter for document sources, for example \"manuals/first-aid\". Only use a folder the user named or one that appeared in an earlier result."),
+      pathPrefix: blank(z.string().max(240).optional()).describe("Optional folder filter for document sources, for example \"manuals/first-aid\". With the path of one document (the `read.path` of a result) the search is inside that document; the query can then be the subject in a few words. Only use a folder or path the user named or one that appeared in an earlier result."),
       // The bounds are wide on purpose: a model that asks for too much gets the maximum, not an error.
       limit: blank(z.coerce.number().int().min(1).max(1000).optional()).describe("Maximum number of results (default 5, at most 10)."),
     },

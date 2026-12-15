@@ -14,6 +14,34 @@ const NAMED_DOCUMENTS = 10;
 // At most this many passages are promoted for rare words and document names: they come before the passages that
 // match by meaning alone.
 const RARE_WORDS = 2;
+// The other places of a document are named for this many documents of the results, each with a short excerpt
+// around the first word of the query in it.
+const OTHER_PLACES_DOCUMENTS = 3;
+const OTHER_PLACE_CHARS = 160;
+const OTHER_PLACE_LEAD = 40;
+
+/** A short piece of `content` around the first of `terms` in it, cut at spaces; linear in the content. */
+function excerptAround(content, terms) {
+  const lowered = content.toLowerCase();
+  let at = -1;
+  for (const term of terms) {
+    const found = lowered.indexOf(String(term).toLowerCase());
+    if (found >= 0 && (at < 0 || found < at)) at = found;
+  }
+  let start = Math.max(0, at - OTHER_PLACE_LEAD);
+  if (start > 0) {
+    const space = content.indexOf(" ", start);
+    if (space >= 0 && space < at) start = space + 1;
+  }
+  let end = Math.min(content.length, start + OTHER_PLACE_CHARS);
+  if (end < content.length) {
+    const space = content.lastIndexOf(" ", end);
+    if (space > start + OTHER_PLACE_CHARS / 2) end = space;
+  }
+  // One line: the piece is short, so splitting it at white space costs little.
+  const piece = content.slice(start, end).split(/\s+/).filter(Boolean).join(" ");
+  return `${start > 0 ? "... " : ""}${piece}${end < content.length ? " ..." : ""}`;
+}
 
 export function createDocumentSearch(db) {
   let cache = null;
@@ -117,10 +145,12 @@ export function createDocumentSearch(db) {
    * @param {string|null} options.pathPrefix  only this folder (or this exact file)
    * @param {number|null} options.minSemanticScore  passages without a literal term match need at least this similarity
    * @param {string[]} options.excludePaths  documents (by path) to leave out
+   * @param {number} options.otherPlaces  for the first documents of the results, name at most this many other
+   *   places in the document that match (`also` of the document's first result: { page, lineStart, excerpt })
    * @returns {{ results: object[], embeddingMismatch: boolean }}  embeddingMismatch: the index holds no
    *   embeddings of the query vector's size, so only literal matches were used
    */
-  function search({ query, queryVector = null, limit = 8, corpora = [], pathPrefix = null, minSemanticScore = null, excludePaths = [] }) {
+  function search({ query, queryVector = null, limit = 8, corpora = [], pathPrefix = null, minSemanticScore = null, excludePaths = [], otherPlaces = 0 }) {
     const queryTerms = tokensFor(query);
     const filters = [];
     const filterValues = [];
@@ -155,46 +185,72 @@ export function createDocumentSearch(db) {
       const store = vectors();
       const embeddingMismatch = Boolean(queryVector) && store.count > 0 && store.dimensions !== queryVector.length;
       const match = ftsQuery(query);
-      const lexical = match ? db.prepare(`
-        SELECT c.id, bm25(chunks_fts, 1.0, 2.5, 1.5) AS score
-        FROM chunks_fts JOIN chunks c ON c.id=chunks_fts.rowid JOIN sources s ON s.id=c.source_id
-        WHERE chunks_fts MATCH ?${filters.length ? ` AND ${filters.join(" AND ")}` : ""} ORDER BY score LIMIT ${LEXICAL_CANDIDATES}
-      `).all(match, ...filterValues) : [];
-      const lexicalRanks = new Map(lexical.map((row, index) => [Number(row.id), index + 1]));
-      const semantic = queryVector && !embeddingMismatch ? semanticCandidates(store, queryVector, isAllowed) : [];
-      const semanticRanks = new Map(semantic.map((row, index) => [row.id, { rank: index + 1, similarity: row.similarity }]));
+      const byMeaning = Boolean(queryVector) && !embeddingMismatch;
       const get = db.prepare("SELECT c.*, s.corpus, s.path, s.content_path, s.kind, s.title FROM chunks c JOIN sources s ON s.id=c.source_id WHERE c.id=?");
+
+      /** The places of the passages that match, by words and by meaning, for these filters. */
+      const ranksFor = (where, values, allowed) => {
+        const lexical = match ? db.prepare(`
+          SELECT c.id, bm25(chunks_fts, 1.0, 2.5, 1.5) AS score
+          FROM chunks_fts JOIN chunks c ON c.id=chunks_fts.rowid JOIN sources s ON s.id=c.source_id
+          WHERE chunks_fts MATCH ?${where.length ? ` AND ${where.join(" AND ")}` : ""} ORDER BY score LIMIT ${LEXICAL_CANDIDATES}
+        `).all(match, ...values) : [];
+        const semantic = byMeaning ? semanticCandidates(store, queryVector, allowed) : [];
+        return {
+          lexical: new Map(lexical.map((row, index) => [Number(row.id), index + 1])),
+          semantic: new Map(semantic.map((row, index) => [row.id, { rank: index + 1, similarity: row.similarity }])),
+        };
+      };
+
+      /**
+       * The candidates, best first. Reciprocal rank fusion, slightly favouring meaning over literal matches. On its
+       * own that puts the best literal-only passage behind fourteen meaning-only ones, and the embedding of a short
+       * query is often confidently wrong; so a promoted passage counts as the best match by meaning too. It is a
+       * literal hit by definition; with many other words in the query it can fall outside the list of literal candidates.
+       */
+      const fuse = (ranks, promoted = new Set()) => [...new Set([...ranks.lexical.keys(), ...ranks.semantic.keys(), ...promoted])].map((id) => {
+        const lexicalRank = ranks.lexical.get(id) ?? (promoted.has(id) ? LEXICAL_CANDIDATES : null);
+        const semanticRank = ranks.semantic.get(id);
+        return {
+          id,
+          score: (lexicalRank ? 0.45 / (60 + lexicalRank) : 0) + (promoted.has(id) ? 0.55 / 61 : semanticRank ? 0.55 / (60 + semanticRank.rank) : 0),
+          similarity: semanticRank?.similarity ?? null,
+        };
+      }).sort((a, b) => b.score - a.score);
+
+      /** The passage of a candidate, or null when it may not be shown or matches too weakly. */
+      const passageOf = (candidate) => {
+        const row = get.get(candidate.id);
+        if (!row || !isAllowed(row)) return null;
+        const normalizedContent = normalizeComparable(`${row.title}\n${row.content}`);
+        const matchedTerms = queryTerms.filter((term) => normalizedContent.includes(normalizeComparable(term)));
+        const lexicalMatch = matchedTerms.length > 0;
+        if (!lexicalMatch && minSemanticScore != null && (candidate.similarity == null || candidate.similarity < minSemanticScore)) return null;
+        return { row, matchedTerms, lexicalMatch };
+      };
+
+      const ranks = ranksFor(filters, filterValues, isAllowed);
+      // The limit per document keeps one long document from filling the results. A search in one document only
+      // (its path as the folder, or a source with a single document) has nothing to keep room for.
+      const searched = Number(db.prepare(`SELECT count(*) AS n FROM (SELECT 1 FROM sources s${filters.length ? ` WHERE ${filters.join(" AND ")}` : ""} LIMIT 2)`).get(...filterValues).n);
+      const perDocumentLimit = searched === 1 ? limit : MAX_PASSAGES_PER_DOCUMENT;
 
       /** The results with these passages promoted, and the ids of the documents among them. */
       const assemble = (promoted) => {
-        // Reciprocal rank fusion, slightly favouring meaning over literal matches. On its own that puts the best
-        // literal-only passage behind fourteen meaning-only ones, and the embedding of a short query is often
-        // confidently wrong; so a promoted passage counts as the best match by meaning too. It is a literal hit by
-        // definition; with many other words in the query it can fall outside the list of literal candidates.
-        const fused = [...new Set([...lexicalRanks.keys(), ...semanticRanks.keys(), ...promoted])].map((id) => {
-          const lexicalRank = lexicalRanks.get(id) ?? (promoted.has(id) ? LEXICAL_CANDIDATES : null);
-          const semanticRank = semanticRanks.get(id);
-          return {
-            id,
-            score: (lexicalRank ? 0.45 / (60 + lexicalRank) : 0) + (promoted.has(id) ? 0.55 / 61 : semanticRank ? 0.55 / (60 + semanticRank.rank) : 0),
-            similarity: semanticRank?.similarity ?? null,
-          };
-        }).sort((a, b) => b.score - a.score);
         const results = [];
         const documents = new Set();
         const perDocument = new Map();
-        for (const candidate of fused) {
-          const row = get.get(candidate.id);
-          if (!row || !isAllowed(row)) continue;
-          const normalizedContent = normalizeComparable(`${row.title}\n${row.content}`);
-          const matchedTerms = queryTerms.filter((term) => normalizedContent.includes(normalizeComparable(term)));
-          const lexicalMatch = matchedTerms.length > 0;
-          if (!lexicalMatch && minSemanticScore != null && (candidate.similarity == null || candidate.similarity < minSemanticScore)) continue;
+        for (const candidate of fuse(ranks, promoted)) {
+          const passage = passageOf(candidate);
+          if (!passage) continue;
+          const { row, matchedTerms, lexicalMatch } = passage;
           const key = `${row.corpus}:${row.path}`;
-          if ((perDocument.get(key) || 0) >= MAX_PASSAGES_PER_DOCUMENT) continue;
+          if ((perDocument.get(key) || 0) >= perDocumentLimit) continue;
           perDocument.set(key, (perDocument.get(key) || 0) + 1);
           documents.add(Number(row.source_id));
           results.push({
+            id: Number(row.id),
+            sourceId: Number(row.source_id),
             corpus: row.corpus,
             path: row.path,
             title: row.title,
@@ -222,7 +278,32 @@ export function createDocumentSearch(db) {
         promoted.add(candidate.id);
         found = assemble(promoted);
       }
-      return { results: found.results, embeddingMismatch };
+
+      // The other places: where else the first documents of the results match, by the ranking of the document on
+      // its own. The results show two passages of a long document, and the answer is often on another page of it;
+      // the candidates of the whole source hold only a few passages of each document, so each one is ranked again.
+      if (otherPlaces > 0) {
+        const firstOf = new Map();
+        for (const result of found.results) if (!firstOf.has(result.sourceId) && firstOf.size < OTHER_PLACES_DOCUMENTS) firstOf.set(result.sourceId, result);
+        for (const [sourceId, first] of firstOf) {
+          const shown = found.results.filter((result) => result.sourceId === sourceId);
+          const shownIds = new Set(shown.map((result) => result.id));
+          // A PDF has several passages per page, and a read gives the whole page: one place per page.
+          const pages = new Set(shown.map((result) => result.page).filter(Boolean));
+          const within = ranksFor([...filters, "c.source_id = ?"], [...filterValues, sourceId], (source) => Number(source.id) === sourceId && isAllowed(source));
+          const places = [];
+          for (const candidate of fuse(within)) {
+            if (places.length >= otherPlaces) break;
+            if (shownIds.has(candidate.id)) continue;
+            const passage = passageOf(candidate);
+            if (!passage || (passage.row.page && pages.has(passage.row.page))) continue;
+            if (passage.row.page) pages.add(passage.row.page);
+            places.push({ page: passage.row.page, lineStart: passage.row.line_start, excerpt: excerptAround(passage.row.content, passage.matchedTerms) });
+          }
+          if (places.length) first.also = places;
+        }
+      }
+      return { results: found.results.map(({ id, sourceId, ...result }) => result), embeddingMismatch };
     } finally {
       db.exec("COMMIT");
     }

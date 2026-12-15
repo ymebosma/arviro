@@ -261,8 +261,10 @@ export function numberedLines(lines, offset, limit, maxChars) {
 export function normalizePathPrefix(value) {
   const prefix = String(value || "").trim().replace(/^\/+|\/+$/gu, "");
   if (!prefix) return "";
-  if (prefix.length > 240 || prefix.includes("..") || !/^[\p{L}\p{N}._ /&'()-]+$/u.test(prefix)) {
-    throw new UserInputError("Invalid pathPrefix: use a relative folder path from a search result, without \"..\".");
+  // The value is only compared with the paths in the index, never opened; a document's path from a search result
+  // can hold any character a file name can, so only what no path in the index has is refused.
+  if (prefix.length > 240 || prefix.includes("..") || /[\u0000-\u001f\u007f\\]/u.test(prefix)) {
+    throw new UserInputError("Invalid pathPrefix: use a folder or the path of a document from a search result, without \"..\".");
   }
   return prefix;
 }

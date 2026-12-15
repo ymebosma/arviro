@@ -121,7 +121,7 @@ async function askOne(chat, model, item, sessionKey, web = false) {
       if (event.type === "turn") {
         // What the model read and what its searches showed: the saved answers then say why a source was pointed out.
         const brief = (items) => items.map((item) => ({ source: item.source, ...(item.path ? { path: item.path } : {}), ...(item.title ? { title: item.title } : {}) }));
-        Object.assign(row, { unverified: event.unverified, rescued: event.rescued, thinkCut: event.thinkCut, reasked: event.reasked || 0, checked: Boolean(event.checked), checkChanged: Boolean(event.checkChanged), rounds: event.rounds,
+        Object.assign(row, { unverified: event.unverified, figures: event.figures || [], ranOut: Boolean(event.ranOut), rescued: event.rescued, thinkCut: event.thinkCut, reasked: event.reasked || 0, checked: Boolean(event.checked), checkChanged: Boolean(event.checkChanged), rounds: event.rounds,
           // The turn went through the writing step (chat.write).
           ...(event.made ? { made: true } : {}),
           // A check answer that was set aside (empty, cut off, or far shorter than the first answer), to judge that rule by.
@@ -177,6 +177,11 @@ export function summarize(model, rows) {
     read: share(count((row) => row.reads > 0), acted.length),
     notFound: share(notFound.filter((row) => row.notFoundOk).length, notFound.length),
     madeUpSources: rows.reduce((sum, row) => sum + (row.unverified?.length || 0), 0),
+    // Answers with a figure that no search result, no document read and nothing said in the conversation holds
+    // (src/figures.js): a number from the model's memory, or one it worked out or rounded itself.
+    ownFigures: count((row) => row.figures?.length > 0),
+    // Questions for which the lookups ran out (chat.maxRounds) before the model answered.
+    ranOut: count((row) => row.ranOut),
     repeatedSearches: rows.reduce((sum, row) => sum + (row.repeated || 0), 0),
     searchesAverage: rows.length ? Math.round((rows.reduce((sum, row) => sum + row.searched.length, 0) / rows.length) * 10) / 10 : 0,
     askedBack: count((row) => row.askedBack),
@@ -319,6 +324,8 @@ export function formatRow(row, index) {
     if (row.askedBack) parts.push("ASKED BACK");
     if (row.empty) parts.push("NO ANSWER");
     if (row.unverified?.length) parts.push(`MADE-UP SOURCE: ${shorten(row.unverified)}`);
+    if (row.figures?.length) parts.push(`figures no lookup showed: ${shorten(row.figures)}`);
+    if (row.ranOut) parts.push("lookups ran out");
     if (row.rescued) parts.push("second try");
     if (row.thinkCut) parts.push("thinking cut");
     if (row.reasked) parts.push("asked again");
@@ -333,6 +340,7 @@ export function formatRow(row, index) {
 const COLUMNS = [
   ["questions", "questions"], ["answered", "answered"], ["facts", "facts", true], ["searched", "searched", true], ["right source", "rightSource", true],
   ["read", "read", true], ["not-found ok", "notFound", true], ["asked back", "askedBack"], ["made-up sources", "madeUpSources"],
+  ["answers with own figures", "ownFigures"], ["lookups ran out", "ranOut"],
   ["searches per question", "searchesAverage"], ["repeated searches", "repeatedSearches"], ["second tries", "rescued"], ["thinking cut", "thinkCut"],
   ["asked again", "reasked"], ["seconds", "secondsAverage"],
 ];
