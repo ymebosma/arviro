@@ -56,5 +56,8 @@ export async function chatPageInfo(arviro, scope, models, unlisted = null) {
     kind: source.type === "kiwix" ? "book" : source.type === "maps" ? "map" : "documents",
     ...(source.type === "kiwix" && source.language ? { language: source.language } : {}),
   }));
+  // The owner's groups, in the order of the configuration, as far as a source of this scope is in them.
+  const inScope = new Set(info.sources.map((source) => source.id));
+  info.groups = [...new Set(Object.entries(config.chat.sourceNames).filter(([id, entry]) => entry.group && inScope.has(id)).map(([, entry]) => entry.group))];
   return info;
 }

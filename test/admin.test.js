@@ -351,20 +351,20 @@ test("the overview checks the environment and lists the library", async () => {
 test("the name and the line of a source for readers are kept in the configuration file, for a source of any kind", async () => {
   const before = (await api("overview")).body.sources;
   assert.ok(before.every((source) => source.reader === undefined));
-  for (const [id, name, about] of [["library", " House  manuals ", "First aid and appliances"], ["wikipedia", "Wikipedia", ""], ["maps", "The map", "Places and distances"]]) {
-    const saved = await api("source-names", { method: "POST", body: { id, name, about } });
+  for (const [id, name, about, group] of [["library", " House  manuals ", "First aid and appliances", " House "], ["wikipedia", "Wikipedia", ""], ["maps", "The map", "Places and distances"]]) {
+    const saved = await api("source-names", { method: "POST", body: { id, name, about, group } });
     assert.equal(saved.status, 200, JSON.stringify(saved.body));
   }
-  assert.deepEqual(readRawConfig(configPath).chat.sourceNames, { library: { name: "House manuals", about: "First aid and appliances" }, wikipedia: { name: "Wikipedia" }, maps: { name: "The map", about: "Places and distances" } });
+  assert.deepEqual(readRawConfig(configPath).chat.sourceNames, { library: { name: "House manuals", about: "First aid and appliances", group: "House" }, wikipedia: { name: "Wikipedia" }, maps: { name: "The map", about: "Places and distances" } });
   const overview = (await api("overview")).body;
-  assert.deepEqual(overview.sources.find((source) => source.id === "library").reader, { name: "House manuals", about: "First aid and appliances" });
+  assert.deepEqual(overview.sources.find((source) => source.id === "library").reader, { name: "House manuals", about: "First aid and appliances", group: "House" });
   assert.match(overview.checks.find((check) => check.id === "source-names").detail, /^no name on the chat page yet for: /);
   // The model is told nothing of it: the tools describe the sources as before.
   assert.doesNotMatch(JSON.stringify(await toolsOnMcp()), /House manuals|First aid and appliances/);
   // Not a source, or no id: refused. Both fields empty takes the entry away, and the last one the setting.
   assert.equal((await api("source-names", { method: "POST", body: { id: "no-such-source", name: "x" } })).status, 400);
   assert.equal((await api("source-names", { method: "POST", body: { name: "x" } })).status, 400);
-  for (const id of ["library", "wikipedia", "maps"]) assert.equal((await api("source-names", { method: "POST", body: { id, name: "", about: " " } })).status, 200);
+  for (const id of ["library", "wikipedia", "maps"]) assert.equal((await api("source-names", { method: "POST", body: { id, name: "", about: " ", group: "" } })).status, 200);
   assert.equal(readRawConfig(configPath).chat?.sourceNames, undefined);
 });
 

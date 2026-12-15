@@ -93,14 +93,16 @@ test("normalizeConfig derives sources for documents, ZIM books and maps", () => 
 
 test("chat.sourceNames: a name and a line per source for the readers of the chat page", async () => {
   const named = fixtureConfig(fixture, { chat: { sourceNames: {
-    library: { name: "  House   manuals ", about: "First aid,\nappliances and the emergency plan" },
+    library: { name: "  House   manuals ", about: "First aid,\nappliances and the emergency plan", group: " House  and garden " },
     wikipedia: { name: "Wikipedia" },
+    maps: { group: "Maps" },
     "not-downloaded-yet": { name: "A book that comes later", about: "Kept until the book is there" },
     wiki: { name: "", about: "  " },
   } } });
   assert.deepEqual(named.chat.sourceNames, {
-    library: { name: "House manuals", about: "First aid, appliances and the emergency plan" },
+    library: { name: "House manuals", about: "First aid, appliances and the emergency plan", group: "House and garden" },
     wikipedia: { name: "Wikipedia" },
+    maps: { group: "Maps" },
     "not-downloaded-yet": { name: "A book that comes later", about: "Kept until the book is there" },
   });
   assert.deepEqual(fixtureConfig(fixture).chat.sourceNames, {});
@@ -109,6 +111,7 @@ test("chat.sourceNames: a name and a line per source for the readers of the chat
   assert.throws(() => fixtureConfig(fixture, { chat: { sourceNames: { library: "House manuals" } } }), /chat\.sourceNames\.library must be an object/);
   assert.throws(() => fixtureConfig(fixture, { chat: { sourceNames: { library: { name: 7 } } } }), /chat\.sourceNames\.library\.name must be text/);
   assert.throws(() => fixtureConfig(fixture, { chat: { sourceNames: ["library"] } }), /chat\.sourceNames must be an object/);
+  assert.equal(fixtureConfig(fixture, { chat: { sourceNames: { library: { group: "g".repeat(90) } } } }).chat.sourceNames.library.group.length, 40);
   // The checks name the sources that have no name for readers yet, as a notice.
   const find = (checks) => checks.find((check) => check.id === "source-names");
   const status = { sources: [], index: { exists: false } };

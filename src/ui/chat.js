@@ -14,6 +14,8 @@ const SHORT_DESCRIPTION = 30;
 // brackets that close with a colon within so many.
 const LEAD_NAME_CHARS = 60;
 const LEAD_CHARS = 200;
+// On a narrow screen the groups start folded, unless the whole list is this short.
+const OPEN_LIST = 8;
 
 // The page's own words, in the browser's language where it is one of these.
 const TEXTS = {
@@ -86,7 +88,7 @@ const store = (key, value) => { try { localStorage.setItem(key, value); return t
 // `web`: the owner has switched the web on; the switch on the page is then per conversation, and off to start with.
 // `sources`: the sources of the library, as the server names them; the ticks on the page are per conversation, and
 // all of them to start with.
-const state = { token: stored(TOKEN) || "", name: "Arviro", conversations: [], current: null, web: false, sources: [] };
+const state = { token: stored(TOKEN) || "", name: "Arviro", conversations: [], current: null, web: false, sources: [], groups: [] };
 
 function loadConversations() {
   try {
@@ -129,15 +131,47 @@ function showHello(problem = null) {
   node.classList.toggle("hidden", !problem && $("#messages").children.length > 0);
 }
 
-// A lookup is named by the name the reader knows the source by (the web keeps its own words).
-const readerName = (id) => (id === "web" ? id : state.sources.find((source) => source.id === id)?.name || id);
+// What a reader knows a source by: the owner's name for it, with the language of a book, as on the list.
+const readerName = (id) => {
+  const source = id === "web" ? null : state.sources.find((item) => item.id === id);
+  return source?.name ? `${source.name}${source.language ? ` (${source.language})` : ""}` : id;
+};
 const baseLabels = { ...LABELS, ...texts.labels };
 const labels = { ...baseLabels, searched: (source, ...rest) => baseLabels.searched(readerName(source), ...rest), read: (source, ...rest) => baseLabels.read(readerName(source), ...rest) };
+
+/**
+ * An answer with the reader's names where the model wrote the id of a source: the ids are what the tools give it.
+ * Only an id that cannot be an ordinary word (it has an underscore or a digit) and that stands by itself, not as a
+ * piece of a path or of a longer name. One pass per such id.
+ */
+function withReaderNames(text) {
+  let result = text;
+  for (const source of state.sources) {
+    if (!source.name || !/[_0-9]/.test(source.id) || !result.includes(source.id)) continue;
+    const name = readerName(source.id);
+    const pieces = [];
+    let from = 0;
+    for (let at = result.indexOf(source.id); at >= 0; at = result.indexOf(source.id, at + source.id.length)) {
+      const before = result[at - 1] || " ";
+      const after = result[at + source.id.length] || " ";
+      if (PART_OF_A_NAME.test(before) || PART_OF_A_NAME.test(after)) continue;
+      // An id written as code (`id`) is a name like any other on the page.
+      const asCode = before === "`" && after === "`" && at - 1 >= from;
+      pieces.push(result.slice(from, asCode ? at - 1 : at), name);
+      from = at + source.id.length + (asCode ? 1 : 0);
+    }
+    pieces.push(result.slice(from));
+    result = pieces.join("");
+  }
+  return result;
+}
+const PART_OF_A_NAME = /[A-Za-z0-9_\/.:-]/;
 
 const view = createChatView({
   list: $("#messages"),
   quiet: true,
   labels,
+  shown: withReaderNames,
   onBusy: (busy) => {
     $("#send").classList.toggle("hidden", busy);
     $("#stop").classList.toggle("hidden", !busy);
@@ -163,6 +197,7 @@ async function loadInfo() {
     $("#name").textContent = state.name;
     document.title = state.name;
     state.sources = Array.isArray(info.sources) ? info.sources.filter((source) => source && typeof source.id === "string") : [];
+    state.groups = Array.isArray(info.groups) ? info.groups.filter((group) => typeof group === "string") : [];
     showSources(state.current?.sources);
     showHello(info.ready ? null : info.unlisted ? texts.unlisted(info.unlisted) : info.problem);
   } catch {
@@ -184,7 +219,7 @@ function send() {
 
 /** The ids of the ticked sources. */
 function chosenSources() {
-  return [...document.querySelectorAll("#sources-list input:checked")].map((box) => box.value);
+  return [...document.querySelectorAll("#sources-list input.sourcebox:checked")].map((box) => box.value);
 }
 
 /** What the ticks mean, in words; the button of a narrow screen, above the question, says how many are ticked. */
@@ -198,6 +233,15 @@ function describeSources() {
   $("#sources-all").checked = chosen === total;
   $("#sources-all").indeterminate = chosen > 0 && chosen < total;
   $("#sources-open").textContent = texts.sourcesButton(chosen, total);
+  // Each group says how many of its sources are ticked, and its own tick follows them.
+  for (const group of document.querySelectorAll("#sources-list .sourcegroup")) {
+    const boxes = [...group.querySelectorAll("input.sourcebox")];
+    const ticked = boxes.filter((box) => box.checked).length;
+    const all = group.querySelector("input.groupbox");
+    all.checked = ticked === boxes.length;
+    all.indeterminate = ticked > 0 && ticked < boxes.length;
+    group.querySelector(".count").textContent = ticked === boxes.length ? String(boxes.length) : `${ticked}/${boxes.length}`;
+  }
   $("#send").disabled = total > 0 && chosen === 0;
 }
 
@@ -221,31 +265,54 @@ function firstSentence(text) {
   return [clean.slice(0, end), clean.slice(end).trim()];
 }
 
-/** The list of sources by kind, with the ticks of a conversation (`chosen`: ids, or nothing for all). */
+/** One source of the list: its tick, the name a reader knows it by and a line about it. */
+function sourceRow(wanted, source) {
+  const box = el("input", { type: "checkbox", class: "sourcebox", value: source.id });
+  box.checked = !wanted || wanted.has(source.id);
+  box.addEventListener("change", describeSources);
+  // The owner's name for readers where there is one; the id, which the assistant uses, is then a hint.
+  const shown = source.name || source.id;
+  const name = el("label", { title: source.id }, [box, el("span", { class: "sourcename", text: source.language ? `${shown} (${source.language})` : shown })]);
+  // The owner's line about it is all a reader needs. Without one: the description, which is written for the
+  // assistant and can be long, as its first sentence on one line with the rest behind it.
+  if (source.about) return el("div", { class: "source" }, [name, el("div", { class: "sourcemore about muted", text: source.about })]);
+  const [first, rest] = firstSentence(withoutLead(source.description || ""));
+  if (!first) return el("div", { class: "source" }, [name]);
+  // A short one needs nothing to open.
+  const about = rest || first.length > SHORT_DESCRIPTION
+    ? el("details", { class: "sourcemore muted" }, rest ? [el("summary", { text: first }), el("p", { text: rest })] : [el("summary", { text: first })])
+    : el("div", { class: "sourcemore plain muted", text: first });
+  return el("div", { class: "source" }, [name, about]);
+}
+
+/**
+ * The list of sources in groups (the owner's, or else by kind), with the ticks of a conversation (`chosen`: ids,
+ * or nothing for all). A group has a tick of its own and can be folded.
+ */
 function showSources(chosen = null) {
   const wanted = Array.isArray(chosen) ? new Set(chosen) : null;
-  const groups = ["documents", "book", "map"].map((kind) => [kind, state.sources.filter((source) => source.kind === kind)]).filter(([, items]) => items.length);
-  $("#sources-list").replaceChildren(...groups.flatMap(([kind, items]) => [
-    el("h3", { text: texts.kinds[kind] }),
-    ...items.map((source) => {
-      const box = el("input", { type: "checkbox", value: source.id });
-      box.checked = !wanted || wanted.has(source.id);
-      box.addEventListener("change", describeSources);
-      // The owner's name for readers where there is one; the id, which the assistant uses, is then a hint.
-      const shown = source.name || source.id;
-      const name = el("label", { title: source.id }, [box, el("span", { class: "sourcename", text: source.language ? `${shown} (${source.language})` : shown })]);
-      // The owner's line about it is all a reader needs. Without one: the description, which is written for the
-      // assistant and can be long, as its first sentence on one line with the rest behind it.
-      if (source.about) return el("div", { class: "source" }, [name, el("div", { class: "sourcemore about muted", text: source.about })]);
-      const [first, rest] = firstSentence(withoutLead(source.description || ""));
-      if (!first) return el("div", { class: "source" }, [name]);
-      // A short one needs nothing to open.
-      const about = rest || first.length > SHORT_DESCRIPTION
-        ? el("details", { class: "sourcemore muted" }, rest ? [el("summary", { text: first }), el("p", { text: rest })] : [el("summary", { text: first })])
-        : el("div", { class: "sourcemore plain muted", text: first });
-      return el("div", { class: "source" }, [name, about]);
-    }),
-  ]));
+  // The owner's groups in his order, then what has no group, by kind.
+  const groups = [
+    ...state.groups.map((group) => [group, state.sources.filter((source) => source.group === group)]),
+    ...["documents", "book", "map"].map((kind) => [texts.kinds[kind], state.sources.filter((source) => !state.groups.includes(source.group) && source.kind === kind)]),
+  ].filter(([, items]) => items.length);
+  // A group that was opened or folded stays so; otherwise all are open where there is room for the whole list.
+  const folded = new Map([...document.querySelectorAll("#sources-list .sourcegroup")].map((node) => [node.dataset.group, node.open]));
+  const roomy = matchMedia("(min-width: 1000px)").matches || state.sources.length <= OPEN_LIST;
+  $("#sources-list").replaceChildren(...groups.map(([title, items]) => {
+    const all = el("input", { type: "checkbox", class: "groupbox", "aria-label": title });
+    all.addEventListener("change", () => {
+      for (const box of group.querySelectorAll("input.sourcebox")) box.checked = all.checked;
+      describeSources();
+    });
+    const group = el("details", { class: "sourcegroup" }, [
+      el("summary", {}, [all, el("span", { text: title }), el("span", { class: "count muted" })]),
+      ...items.map(sourceRow.bind(null, wanted)),
+    ]);
+    group.dataset.group = title;
+    group.open = folded.has(title) ? folded.get(title) : roomy;
+    return group;
+  }));
   // With one source there is nothing to choose.
   const choice = state.sources.length > 1;
   $("#sources").classList.toggle("hidden", !choice);
@@ -299,7 +366,7 @@ function init() {
   $("#new").addEventListener("click", newChat);
   $("#web").addEventListener("change", () => setWeb($("#web").checked));
   $("#sources-all").addEventListener("change", () => {
-    for (const box of document.querySelectorAll("#sources-list input")) box.checked = $("#sources-all").checked;
+    for (const box of document.querySelectorAll("#sources-list input.sourcebox")) box.checked = $("#sources-all").checked;
     describeSources();
   });
   // On a narrow screen the sources are a panel over the chat.

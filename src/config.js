@@ -113,11 +113,13 @@ function webSetting(value, sources, dataDir) {
 // A name and a line for the readers of the chat page: short, so that a list of sources stays a list.
 const SOURCE_NAME_CHARS = 60;
 const SOURCE_LINE_CHARS = 120;
+const SOURCE_GROUP_CHARS = 40;
 
 /**
- * chat.sourceNames: per source id a `name` and a line `about` it, for the people who read the chat page. The
- * description of a source is written for the model; these are not sent to it. An id that names no source (a book
- * that is not downloaded yet) is kept and waits.
+ * chat.sourceNames: per source id a `name`, a line `about` it and the `group` (a subject) it is listed under, for
+ * the people who read the chat page. The description of a source is written for the model; these are not sent to
+ * it. An id that names no source (a book that is not downloaded yet) is kept and waits. The groups stand on the
+ * page in the order in which they first occur here.
  */
 function sourceNamesSetting(value) {
   const names = {};
@@ -130,7 +132,9 @@ function sourceNamesSetting(value) {
     };
     const name = text("name", SOURCE_NAME_CHARS);
     const about = text("about", SOURCE_LINE_CHARS);
-    if (name || about) names[id] = { ...(name ? { name } : {}), ...(about ? { about } : {}) };
+    // The subject the page lists it under, with the other sources of that subject.
+    const group = text("group", SOURCE_GROUP_CHARS);
+    if (name || about || group) names[id] = { ...(name ? { name } : {}), ...(about ? { about } : {}), ...(group ? { group } : {}) };
   }
   return names;
 }

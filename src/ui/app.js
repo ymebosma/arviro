@@ -83,14 +83,18 @@ function renderSources(sources) {
 
 /** Every source with the name and the line the chat page shows its readers (chat.sourceNames), to fill in. */
 function renderSourceNames(sources) {
+  // The groups there are, to pick from: a second spelling of a group would be a second group on the page.
+  const groups = [...new Set(sources.map((source) => source.reader?.group).filter(Boolean))];
+  $("#source-groups").replaceChildren(...groups.map((group) => el("option", { value: group })));
   const rows = sources.map((source) => {
     const name = el("input", { type: "text", value: source.reader?.name || "", placeholder: "name for readers", maxlength: "60", "aria-label": `Name of ${source.id} for readers` });
+    const group = el("input", { type: "text", value: source.reader?.group || "", placeholder: "group", maxlength: "40", list: "source-groups", "aria-label": `Group of ${source.id}` });
     const about = el("input", { type: "text", value: source.reader?.about || "", placeholder: "one line: what is in it?", maxlength: "120", class: "grow", "aria-label": `One line about ${source.id}` });
-    const save = () => change("source-names", { id: source.id, name: name.value, about: about.value });
+    const save = () => change("source-names", { id: source.id, name: name.value, about: about.value, group: group.value });
     return el("tr", {}, [
       el("td", { class: `state ${source.reader?.name ? "ok" : ""}`, text: source.reader?.name ? "✓" : "–" }),
       labelCell([el("b", { text: source.id }), el("span", { class: "muted", text: ` ${source.type === "kiwix" ? "book" : source.type === "maps" ? "map" : "documents"}` })]),
-      el("td", { class: "detail" }, el("form", { class: "row", onsubmit: (event) => { event.preventDefault(); save(); } }, [name, about, el("button", { class: "secondary small", type: "submit" }, "Save")])),
+      el("td", { class: "detail" }, el("form", { class: "row", onsubmit: (event) => { event.preventDefault(); save(); } }, [name, group, about, el("button", { class: "secondary small", type: "submit" }, "Save")])),
     ]);
   });
   $("#source-names tbody").replaceChildren(...(rows.length ? rows : [el("tr", {}, el("td", { class: "muted", text: "No sources yet." }))]));

@@ -257,7 +257,7 @@ export function createAdmin({ getArviro, replace, guard, version, log = () => {}
       // What the chat page calls a source, for its readers: any source of the configuration, of any kind.
       const id = String(input.id || "");
       if (!Object.hasOwn(config().sources, id)) throw new UserInputError("That source does not exist.");
-      changeConfig((raw) => setSourceName(raw, { id, name: input.name, about: input.about }));
+      changeConfig((raw) => setSourceName(raw, { id, name: input.name, about: input.about, group: input.group }));
     } else if (route === "sources/remove") {
       changeConfig((raw) => removeDocumentSource(raw, String(input.id || "")));
     } else if (route === "downloads") {
