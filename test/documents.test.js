@@ -95,7 +95,12 @@ test("pathPrefix filters by folder, including the folder of the text copy", asyn
   assert.equal(inText.results.length, 1);
   assert.equal(inText.appliedPathPrefix, "guides/text");
   assert.equal(elsewhere.results.length, 0);
-  assert.match(elsewhere.resultPolicy, /Nothing relevant/);
+  // Nothing in a folder says nothing about the rest of the source.
+  assert.equal(elsewhere.resultPolicy, "Nothing relevant was found in this folder or document with these words. Search it with other words, or search the whole source without `pathPrefix`. Do not repeat this search.");
+  // Nothing in a source: on to another source that could have it, or say so; no leave is asked of the user.
+  const nowhere = await arviro.search({ source: "library", query: "zzzzqqqq xxxxyyyy" });
+  assert.equal(nowhere.results.length, 0);
+  assert.equal(nowhere.resultPolicy, "Nothing relevant was found in this source. If another source could have the answer, search that one. If none could, tell the user that it is not in the library and where you searched. Do not repeat this search.");
   await assert.rejects(arviro.search({ source: "library", query: "radio", pathPrefix: "../wiki" }), UserInputError);
 });
 
