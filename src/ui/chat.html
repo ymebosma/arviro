@@ -43,12 +43,14 @@
  </div>
 
   <aside id="sources" class="sources hidden" aria-labelledby="sources-title">
-    <div class="row between">
-      <h2 id="sources-title" data-text="sources">Sources</h2>
-      <button type="button" id="sources-close" class="secondary small" data-text="close">Close</button>
+    <div class="sourceshead">
+      <div class="row between">
+        <h2 id="sources-title" data-text="sources">Sources</h2>
+        <button type="button" id="sources-close" class="secondary small" data-text="close">Close</button>
+      </div>
+      <p id="sources-note" class="muted"></p>
+      <label class="sourceall"><input type="checkbox" id="sources-all" checked> <span data-text="allSources">All sources</span></label>
     </div>
-    <p id="sources-note" class="muted"></p>
-    <label class="sourceall"><input type="checkbox" id="sources-all" checked> <span data-text="allSources">All sources</span></label>
     <div id="sources-list"></div>
   </aside>
 

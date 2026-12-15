@@ -8,6 +8,8 @@ const STORE = `arviro-conversations:${location.pathname}`;
 const TOKEN = `arviro-chat-token:${location.pathname}`;
 const MAX_CONVERSATIONS = 100;
 const TITLE_CHARS = 70;
+// A description of one sentence up to this length fits on its line in the list of sources.
+const SHORT_DESCRIPTION = 30;
 
 // The page's own words, in the browser's language where it is one of these.
 const TEXTS = {
@@ -190,6 +192,14 @@ function describeSources() {
   $("#send").disabled = total > 0 && chosen === 0;
 }
 
+/** A description as its first sentence and what follows it. */
+function firstSentence(text) {
+  const clean = text.replace(/\s+/g, " ").trim();
+  const ends = [". ", "! ", "? "].map((mark) => clean.indexOf(mark)).filter((at) => at >= 0);
+  const end = ends.length ? Math.min(...ends) + 1 : clean.length;
+  return [clean.slice(0, end), clean.slice(end).trim()];
+}
+
 /** The list of sources by kind, with the ticks of a conversation (`chosen`: ids, or nothing for all). */
 function showSources(chosen = null) {
   const wanted = Array.isArray(chosen) ? new Set(chosen) : null;
@@ -200,8 +210,15 @@ function showSources(chosen = null) {
       const box = el("input", { type: "checkbox", value: source.id });
       box.checked = !wanted || wanted.has(source.id);
       box.addEventListener("change", describeSources);
-      const language = source.language ? ` (${source.language})` : "";
-      return el("label", {}, [box, el("span", {}, [el("span", { class: "sourcename", text: source.id }), el("span", { class: "sourcetext muted", text: `${source.description}${language}` })])]);
+      const name = el("label", {}, [box, el("span", { class: "sourcename", text: source.language ? `${source.id} (${source.language})` : source.id })]);
+      // A description is written for the assistant and can be long: its first sentence on one line, the rest behind it.
+      const [first, rest] = firstSentence(source.description || "");
+      if (!first) return el("div", { class: "source" }, [name]);
+      // A short one needs nothing to open.
+      const about = rest || first.length > SHORT_DESCRIPTION
+        ? el("details", { class: "sourcemore muted" }, rest ? [el("summary", { text: first }), el("p", { text: rest })] : [el("summary", { text: first })])
+        : el("div", { class: "sourcemore plain muted", text: first });
+      return el("div", { class: "source" }, [name, about]);
     }),
   ]));
   // With one source there is nothing to choose.
@@ -261,7 +278,10 @@ function init() {
     describeSources();
   });
   // On a narrow screen the sources are a panel over the chat.
-  $("#sources-open").addEventListener("click", () => document.body.classList.add("sources-open"));
+  $("#sources-open").addEventListener("click", () => {
+    document.body.classList.add("sources-open");
+    $("#sources").scrollTop = 0;
+  });
   $("#sources-close").addEventListener("click", () => document.body.classList.remove("sources-open"));
   $("#list-open").addEventListener("click", showList);
   $("#list-close").addEventListener("click", () => $("#list").close());
