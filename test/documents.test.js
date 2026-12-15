@@ -596,6 +596,11 @@ test("inside one document a word that most of its passages hold tells no pages a
     const inside = await ownArviro.search({ source: "library", query: "battery internal", pathPrefix: manual });
     assert.equal(inside.results[0].page, 64, JSON.stringify(inside.results.map((hit) => hit.page)));
     assert.match(inside.results[0].excerpt, /12 milliohm/);
+    // A word the document does not hold beside the common one: nothing tells, so the whole query searches (as measured on
+    // the owner's library, a Dutch word beside the device's name emptied the search by words).
+    const foreign = await ownArviro.search({ source: "library", query: "battery weerstand", pathPrefix: manual, limit: 10 }, "all", { deep: true });
+    assert.equal(foreign.results.length, 10);
+    assert.ok(foreign.results.every((hit) => hit.ranks.words != null), "the search by words still finds the pages");
     // The word alone still searches: when no other word is left, it is the query.
     const alone = await ownArviro.search({ source: "library", query: "battery", pathPrefix: manual });
     assert.equal(alone.results.length, 5);

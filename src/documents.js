@@ -203,8 +203,12 @@ export function createDocumentSearch(db) {
         if (passages < COMMON_MIN_PASSAGES) return ftsQueryOf(queryTerms);
         const most = Math.floor(passages * COMMON_SHARE);
         const held = db.prepare(`SELECT count(*) AS n FROM (SELECT 1 ${matching(where)} LIMIT ?)`);
-        const telling = queryTerms.filter((term) => Number(held.get(ftsQueryOf([term]), ...values, most + 1).n) <= most);
-        return ftsQueryOf(telling.length ? telling : queryTerms);
+        const counts = queryTerms.map((term) => [term, Number(held.get(ftsQueryOf([term]), ...values, most + 1).n)]);
+        // A word the document does not hold tells nothing either: with only such words left (a Dutch question to an
+        // English manual) the search by words would find nothing at all. Without a word that tells, the whole query.
+        const telling = counts.filter(([, count]) => count > 0 && count <= most).map(([term]) => term);
+        const common = counts.filter(([, count]) => count > most).map(([term]) => term);
+        return ftsQueryOf(telling.length ? queryTerms.filter((term) => !common.includes(term)) : queryTerms);
       };
 
       // The limit per document keeps one long document from filling the results. A search in one document only
