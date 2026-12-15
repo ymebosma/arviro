@@ -876,7 +876,7 @@ test("the check round: the model compares its answer with what it found, and the
     assert.equal(answerOf(counted.events), "Cool it for ten minutes (manuals/first-aid.md).");
     assert.match(counted.events.find((event) => event.type === "note").text, /asked to check its answer.* Numbers that no lookup showed were pointed out: 20 minutes, 15 °C\.$/);
     const request = ollama.chats.at(-1).messages.find(isCheck).content;
-    assert.match(request, /do not mention this check\.\) \(Arviro compared the numbers in your answer with the passages you got: "20 minutes", "15 °C" stand in none of them and not in the question\. Look them up once more, and give a number only as a passage states it; leave out a number that no passage states\.\)$/);
+    assert.match(request, /do not mention this check\.\) \(Arviro compared the numbers in your answer with the passages you got: "20 minutes", "15 °C" stand in none of them and not in the question\. Look them up once more and give a number as a passage states it\. A number you worked out yourself from numbers in a passage can stay when you say that you worked it out; leave out a number that comes from neither\.\)$/);
     assert.deepEqual(turnOf(counted.events).figures, []);
     assert.equal(turnOf(counted.events).checkChanged, true);
     // The same answer again: checked, not changed.

@@ -55,12 +55,13 @@ export const NOTES = Object.freeze({
 /**
  * The request of the check round. The measured wording stands; when the first answer holds figures that no lookup
  * showed (src/figures.js), a second note names them. A rounded or worked-out number is among them, so the note
- * asks to look them up, not to remove them.
+ * asks to look them up and lets a number stay that the model worked out and says so: measured on the owner's
+ * library, a right total (tablets times strength) was taken out of an answer when the note only said to leave out.
  */
 export function checkNote(figures = []) {
   if (!figures.length) return NOTES.check;
   const list = figures.map((figure) => `"${figure}"`).join(", ");
-  return `${NOTES.check} (Arviro compared the numbers in your answer with the passages you got: ${list} ${figures.length === 1 ? "stands" : "stand"} in none of them and not in the question. Look ${figures.length === 1 ? "it" : "them"} up once more, and give a number only as a passage states it; leave out a number that no passage states.)`;
+  return `${NOTES.check} (Arviro compared the numbers in your answer with the passages you got: ${list} ${figures.length === 1 ? "stands" : "stand"} in none of them and not in the question. Look ${figures.length === 1 ? "it" : "them"} up once more and give a number as a passage states it. A number you worked out yourself from numbers in a passage can stay when you say that you worked it out; leave out a number that comes from neither.)`;
 }
 /**
  * What the model is told, after its system prompt, when the conversations of its scope are saved (chat.remember).

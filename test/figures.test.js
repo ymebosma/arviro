@@ -24,6 +24,18 @@ test("what is no figure is left alone: single digits, list numbers and numbers i
   assert.deepEqual(figuresWithoutSource(null, none), []);
 });
 
+test("a page or line number in a citation is a place, not a figure", () => {
+  const none = new Set();
+  assert.deepEqual(figuresWithoutSource("See the manual, pp. 242-243, and p. 40-41 (also pages 12, 14 and 20; blz. 17 t/m 19).", none), []);
+  assert.deepEqual(figuresWithoutSource("Bron: handboek, pagina 112 en 113, regels 10 tot 19; Seite 44 bis 46.", none), []);
+  assert.deepEqual(figuresWithoutSource("Source: guide.md, lines 10 and 19", none), []);
+  // The pointer ends with the sentence, the bracket or another word: what follows is a figure again.
+  assert.deepEqual(figuresWithoutSource("The tank holds 47 litres (p. 212). Fill it within 15 minutes.", none), ["47 litres", "15 minutes"]);
+  assert.deepEqual(figuresWithoutSource("See page 212. 15 minutes is enough; page 30 says 25 bar.", none), ["15 minutes", "25 bar"]);
+  assert.deepEqual(figuresWithoutSource("On page 12 the limit is 80 km/h.", none), ["80 km/h"]);
+  assert.deepEqual(figuresWithoutSource("pp. 20-21\n45 litres", none), ["45 litres"]);
+});
+
 test("several sets count: what the lookups showed and what was said in the conversation; a long list is cut", () => {
   const shown = addNumbers("page 212", new Set());
   const said = addNumbers("My car is from 2019.", new Set());

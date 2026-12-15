@@ -12,6 +12,13 @@ const MAX_FIGURES = 8;
 // The unit behind a number, for the reader of the report: at most this many characters of one word.
 const UNIT_CHARS = 12;
 
+// A page or line number in a citation is a place, not a figure: the words that open one in English, Dutch, German
+// and French, the words that join two of them, and the characters that end it. A word longer than this is neither.
+const POINTER_WORDS = new Set(["p", "pp", "pg", "page", "pages", "pagina", "paginas", "blz", "bladzijde", "bladzijden", "s", "seite", "seiten", "line", "lines", "regel", "regels", "zeile", "zeilen", "ligne", "lignes", "offset"]);
+const POINTER_JOINERS = new Set(["and", "en", "und", "et", "to", "tot", "bis", "a", "t", "m", "or", "of", "oder", "ou"]);
+const POINTER_ENDS = ";)\n!?";
+const POINTER_WORD_CHARS = 12;
+
 const isDigit = (char) => char >= "0" && char <= "9";
 const isLetter = (char) => Boolean(char) && char.toLowerCase() !== char.toUpperCase();
 const isSpace = (char) => char === " " || char === "\t" || char === "\n" || char === "\r" || char === " " || char === " " || char === " ";
@@ -72,8 +79,9 @@ export function addNumbers(text, known) {
 
 /**
  * The figures of `answer` that none of the sets in `known` holds, each as it is written with the word behind it
- * ("55 liter"), every number once. Not counted: a single digit, the number of a list item, and a number inside a
- * name, a path or a link (a word with a letter before the number: "manual-2021.pdf", "M8", "ISO-9001").
+ * ("55 liter"), every number once. Not counted: a single digit, the number of a list item, a page or line number
+ * in a citation ("pp. 242-243", "lines 10 and 19"), and a number inside a name, a path or a link (a word with a
+ * letter before the number: "manual-2021.pdf", "M8", "ISO-9001").
  */
 export function figuresWithoutSource(answer, known) {
   const text = String(answer ?? "");
@@ -85,6 +93,10 @@ export function figuresWithoutSource(answer, known) {
   let cursor = 0;
   let letterInWord = false;
   let lineIsBare = true;
+  // Whether the numbers that follow point to a place in a document ("pp. 242-243", "lines 10 and 19"), and where
+  // the word that is being read began.
+  let pointer = false;
+  let wordAt = -1;
   for (const number of numbers(text)) {
     for (; cursor < number.at; cursor += 1) {
       const char = text[cursor];
@@ -92,13 +104,27 @@ export function figuresWithoutSource(answer, known) {
       else if (!isSpace(char) && !"*>#-".includes(char)) lineIsBare = false;
       if (isSpace(char)) letterInWord = false;
       else if (isLetter(char)) letterInWord = true;
+      if (isLetter(char)) {
+        if (wordAt < 0) wordAt = cursor;
+        continue;
+      }
+      if (wordAt >= 0) {
+        // A word between two numbers ends the pointer, unless it joins them ("10 and 19").
+        const word = cursor - wordAt <= POINTER_WORD_CHARS ? text.slice(wordAt, cursor).toLowerCase() : "";
+        if (POINTER_WORDS.has(word)) pointer = true;
+        else if (!POINTER_JOINERS.has(word)) pointer = false;
+        wordAt = -1;
+      }
+      // So does the end of a sentence, a line or a bracket.
+      if (POINTER_ENDS.includes(char) || (char === "." && isDigit(text[cursor - 1]) && (cursor + 1 >= text.length || isSpace(text[cursor + 1])))) pointer = false;
     }
     const named = letterInWord;
     const opensLine = lineIsBare;
     // The number itself is part of its word and of its line.
     cursor = number.end;
     lineIsBare = false;
-    if (named) continue;
+    wordAt = -1;
+    if (named || pointer) continue;
     const digits = number.groups.join("");
     if (digits.length < 2) continue;
     // "12. Tighten the cap" and "12) ...": the number of a list item.
