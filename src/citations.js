@@ -85,6 +85,15 @@ export function createLedger() {
       if (name === TOOL_READ && args.source && args.path && !refused) {
         const item = { source: String(args.source), path: String(args.path), title: seen.get(key(args))?.title || null };
         if (!read.has(key(item))) read.set(key(item), item);
+        // A link that leads on to another page (a redirect in a book): the result names the page it shows, and that
+        // is the one an answer cites.
+        const head = String(text).slice(0, 2000).split("\n", 4);
+        const shownPath = head.find((line) => line.startsWith("path: "))?.slice(6).trim();
+        if (shownPath && shownPath !== item.path) {
+          const title = head.find((line) => line.startsWith("title: "))?.slice(7).trim() || null;
+          const led = { source: item.source, path: shownPath, title };
+          if (!read.has(key(led))) read.set(key(led), led);
+        }
         if (!shown.has(key(item))) shown.set(key(item), { pages: new Set(), ranges: [] });
         const positions = shown.get(key(item));
         showed(text);

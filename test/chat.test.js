@@ -297,6 +297,14 @@ test("checkCitations: a question to the reader that closes the sources line is n
   assert.ok(Date.now() - started < 1000);
 });
 
+test("the ledger knows the page that a redirect led to: an answer cites the page it was shown", () => {
+  const ledger = createLedger();
+  ledger.record("read_document", { source: "wikibooks", path: "/kiwix/content/wikibooks/Cookbook:Sourdough_Bread" }, 'source: wikibooks\npath: /kiwix/content/wikibooks/Cookbook:Bread\ntitle: Cookbook:Bread\nnote: the link leads on to this page, section "Sourdough Breads"; read on with this path\nlines: 40-44 of 90\n40: Sourdough Breads');
+  assert.deepEqual([...ledger.read.values()].map((item) => item.path), ["/kiwix/content/wikibooks/Cookbook:Sourdough_Bread", "/kiwix/content/wikibooks/Cookbook:Bread"]);
+  assert.deepEqual(checkCitations("Feed the starter (/kiwix/content/wikibooks/Cookbook:Bread, lines 40-44).\n\nSource: Cookbook:Bread", ledger), []);
+  assert.deepEqual(checkCitations("Feed the starter (/kiwix/content/wikibooks/Cookbook:Cake).", ledger), ["/kiwix/content/wikibooks/Cookbook:Cake"]);
+});
+
 test("checkCitations is linear in the length of the answer", () => {
   const known = ledger();
   for (const hostile of ["a/".repeat(200_000), `${"x".repeat(400_000)}/`, `Sources: ${"; a".repeat(50_000)}`, "/".repeat(400_000), `x/${")".repeat(20_000)}`, `(${"(".repeat(200_000)}a/b.md`, `Sources: ${"word ".repeat(100_000)}`, `Sources: ${'"a '.repeat(100_000)}`, `Sources: ${"(pagina ".repeat(100_000)}`, `Sources: ${"p. 1, ".repeat(100_000)}`, `Sources: ${"a1".repeat(200_000)}`, `Sources: ${"*a ".repeat(100_000)}`, `Sources: x:\n${"- a b c d is e\n".repeat(30_000)}`, `${"a/b.c.d.e ".repeat(40_000)}`, `Sources:\n${"- ibid x\n".repeat(40_000)}`, `a/${"...".repeat(100_000)}b.md`, `${"a/...b.md ".repeat(40_000)}`, `Sources: ${'"a b c." ; '.repeat(40_000)}`, `Sources:\n${"- hoofdstuk 1 2 3\n".repeat(12_000)}`, `Sources: ${")".repeat(400_000)}`, `Sources: ${"p. 1: \"a\"; ".repeat(20_000)}`, `${"Sources x\n".repeat(50_000)}`, `Sources: ${"**".repeat(200_000)}`, `Sources: ${"0".repeat(400_000)}`, `Sources: ${"safe water at home ".repeat(50_000)}`, `Sources:\n${"- note: x\n".repeat(50_000)}`, "](".repeat(200_000), `Sources: ${".../".repeat(100_000)}a.pdf`, `Sources: ${"a: b - c (d, ".repeat(50_000)}`]) {
