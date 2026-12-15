@@ -69,10 +69,14 @@ export function tokensFor(query) {
   return [...new Set(words)].filter((token) => token.length >= 2 && !STOPWORDS.has(token)).slice(0, 12);
 }
 
+/** FTS5 query matching any of these tokens as a prefix, or null when there are none. */
+export function ftsQueryOf(tokens) {
+  return tokens.length ? tokens.map((token) => `"${token.replace(/"/g, '""')}"*`).join(" OR ") : null;
+}
+
 /** FTS5 query matching any token as a prefix, or null when the question has no usable words. */
 export function ftsQuery(query) {
-  const tokens = tokensFor(query).map((token) => `"${token.replace(/"/g, '""')}"*`);
-  return tokens.length ? tokens.join(" OR ") : null;
+  return ftsQueryOf(tokensFor(query));
 }
 
 function codePoint(code, original) {

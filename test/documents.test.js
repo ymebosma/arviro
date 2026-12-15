@@ -575,3 +575,37 @@ test("the places measure says where the passage with the answer comes, in the so
     assert.equal((await replayPlaces(ownArviro, [{ question: "notes", places: [{ source: "wiki", path: "people.md", line: 1 }] }], [{ question: "notes", searches: [{ source: "wiki", query: "people" }] }], { scope: "public" }))[0].errors, 1);
   });
 });
+
+test("inside one document a word that most of its passages hold tells no pages apart", async () => {
+  await withFixture((own) => {
+    // A manual with the name of the device in the header of every page and often in the text; one page holds the answer.
+    const pages = Array.from({ length: 100 }, (_, index) => `PowerCell battery manual, page ${index + 1}\n\nCharge the battery before use. Keep the battery dry. A battery that is warm must cool down. Store the battery at room temperature and check the battery every month.`);
+    pages[63] = "PowerCell battery manual, page 64\n\nSpecifications. The internal resistance is 12 milliohm at room temperature.";
+    fs.mkdirSync(path.join(own.library, "guides/documents"), { recursive: true });
+    fs.mkdirSync(path.join(own.library, "guides/text"), { recursive: true });
+    fs.writeFileSync(path.join(own.library, "guides/documents/powercell.pdf"), "%PDF-1.4 placeholder");
+    fs.writeFileSync(path.join(own.library, "guides/text/powercell.txt"), pages.join("\n\f"));
+    // The rest of the library: the device's word is rare in it, the other word of the question is not.
+    for (let index = 1; index <= 300; index += 1) {
+      fs.writeFileSync(path.join(own.library, `manuals/note-${index}.md`), `# Note ${index}\n\n${index % 2 ? "An internal memo about the planning of the week" : "A memo about the planning of the week"}, number ${index}, with the usual remarks.\n`);
+    }
+    return { config: fixtureConfig(own) };
+  }, async ({ arviro: ownArviro }) => {
+    const manual = "guides/documents/powercell.pdf";
+    const inside = await ownArviro.search({ source: "library", query: "battery internal", pathPrefix: manual });
+    assert.equal(inside.results[0].page, 64, JSON.stringify(inside.results.map((hit) => hit.page)));
+    assert.match(inside.results[0].excerpt, /12 milliohm/);
+    // The word alone still searches: when no other word is left, it is the query.
+    const alone = await ownArviro.search({ source: "library", query: "battery", pathPrefix: manual });
+    assert.equal(alone.results.length, 5);
+    // Inside one document nothing is promoted for a "rare" word: every word of the query is one there.
+    const deep = await ownArviro.search({ source: "library", query: "battery internal resistance", pathPrefix: manual, limit: 50 }, "all", { deep: true });
+    assert.ok(deep.results.length >= 1 && deep.results.every((hit) => hit.ranks.promoted === false));
+    assert.equal(deep.results[0].page, 64);
+    // In the whole source the manual's other places are ranked as a search inside it would: the page is the first of them, or shown.
+    const wide = await ownArviro.search({ source: "library", query: "PowerCell battery internal" });
+    const shown = wide.results.filter((hit) => hit.read.path === manual);
+    assert.ok(shown.length >= 1);
+    assert.ok(shown.some((hit) => hit.page === 64) || shown[0].also?.[0].read.offset === 64, JSON.stringify(shown.map((hit) => [hit.page, hit.also?.map((place) => place.read.offset)])));
+  });
+});
