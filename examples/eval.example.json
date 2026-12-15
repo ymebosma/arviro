@@ -9,6 +9,12 @@
       "facts": [["dry mouth", "droge mond"], ["wet nappies", "wet diapers", "plassen", "luiers", "urine"]]
     },
     {
+      "question": "How much fuel does the tank of the generator hold?",
+      "facts": [["15 litres", "15 liter", "15 l"]],
+      "place": { "source": "library", "path": "manuals/generator.pdf", "page": 42 },
+      "words": ["fuel tank capacity", "refuelling"]
+    },
+    {
       "question": "How long should a burn be cooled under running water?",
       "facts": [["10 minutes", "ten minutes", "20 minutes", "twenty minutes", "10 minuten", "tien minuten", "20 minuten", "twintig minuten"]]
     },

@@ -7,6 +7,7 @@ import { normalizeConfig } from "../src/config.js";
 import { createEmbedder, PREFIX } from "../src/embeddings.js";
 import { buildIndex, listDocuments } from "../src/indexer.js";
 import { UserInputError } from "../src/text.js";
+import { formatPlaces, formatPlacesSummary, measurePlaces, summarizePlaces } from "../src/eval.js";
 import { conceptEmbedder, fixtureConfig, makeFixture } from "./helpers.js";
 
 const fixture = makeFixture();
@@ -485,5 +486,51 @@ test("the other places of a document stay inside the scope and outside what the 
     const all = await ownArviro.search({ source: "notes", query: "fuel tank receipt" });
     assert.ok(all.results[0].also.length >= 1);
     assert.ok(all.results[0].also.every((place) => place.read.source === "notes" && place.read.path === "fuel-log.md"));
+  });
+});
+
+test("the places measure says where the passage with the answer comes, in the source and inside its document", async () => {
+  await withFixture((own) => {
+    writeCarManual(own);
+    return { config: fixtureConfig(own) };
+  }, async ({ arviro: ownArviro }) => {
+    const manual = "guides/documents/car-manual.pdf";
+    const questions = [
+      // The page with the figure: among the results with the heading's words, not with the question's.
+      { question: "fuel consumption with a trailer on the motorway", words: ["fuel tank litres", "zzzz qqqq"], place: { source: "library", path: manual, page: 13 } },
+      // A line of a text document.
+      { question: "How long should I cool a burn?", place: { source: "library", path: "manuals/first-aid.md", line: 9 } },
+      // A page that is not in the document, and a question without a place.
+      { question: "fuel", place: { source: "library", path: manual, page: 999 } },
+      { question: "no place" },
+    ];
+    const rows = await measurePlaces(ownArviro, questions);
+    assert.equal(rows.length, 3);
+    const [deep, burn, missing] = rows;
+    assert.equal(deep.wordings.length, 3);
+    // With the question's own words the two passages shown are other pages; the page is another place or further down.
+    assert.equal(deep.wordings[0].shown, null);
+    assert.ok(deep.wordings[0].inside > 2, JSON.stringify(deep.wordings[0]));
+    // With the heading's words it comes higher inside the document and is within reach in the source.
+    assert.ok(deep.wordings[1].inside < deep.wordings[0].inside && (deep.wordings[1].shown || deep.wordings[1].also), JSON.stringify(deep.wordings));
+    assert.deepEqual({ ...deep.wordings[2], wording: "" }, { wording: "", shown: null, also: false, inside: null });
+    assert.deepEqual(burn.wordings, [{ wording: "How long should I cool a burn?", shown: 1, also: false, inside: 1 }]);
+    assert.deepEqual(missing.wordings, [{ wording: "fuel", shown: null, also: false, inside: null }]);
+    // The same index gives the same numbers.
+    assert.deepEqual(await measurePlaces(ownArviro, questions), rows);
+
+    const summary = summarizePlaces(rows);
+    assert.equal(summary.questions, 3);
+    assert.deepEqual(summary.question, { shown: 1, shownOrAlso: deep.wordings[0].also ? 2 : 1, insideFirst5: deep.wordings[0].inside <= 5 ? 2 : 1, insideFirst10: 2, insideMissing: 1 });
+    assert.deepEqual(summary.anyWording, { shown: deep.wordings[1].shown ? 2 : 1, shownOrAlso: 2, insideFirst5: 2, insideFirst10: 2, insideMissing: 1 });
+    assert.match(formatPlaces(burn, 1), /^ {2}2\. {2}source {2}1 +document {3}1 +How long should I cool a burn\?$/);
+    assert.match(formatPlaces(deep, 0), /\n {6}source {2}(?:\d|\+ \(other place\)) +document {3}\d +other words: fuel tank litres\n/);
+    assert.match(formatPlaces(missing, 2), /source {2}- +document {3}- \(not in the first 100\)/);
+    assert.match(formatPlacesSummary(summary), /^3 questions with a place\n +in results +or in also +doc first 5 +doc first 10 +doc missing\nthe question's words +1 /);
+
+    // The public scope does not measure a private source.
+    const hidden = await measurePlaces(ownArviro, [{ question: "notes", place: { source: "wiki", path: "people.md", line: 1 } }], { scope: "public" });
+    assert.match(hidden[0].wordings[0].error, /source/i);
+    assert.equal(hidden[0].wordings[0].shown, null);
   });
 });

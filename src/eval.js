@@ -35,8 +35,98 @@ export function loadEvalQuestions(file) {
     const expect = item.expect ?? "answer";
     if (!["answer", "not-found", "make"].includes(expect)) throw new ConfigError(`${label}: "expect" is "answer", "not-found" or "make".`);
     const sources = item.source == null ? [] : (Array.isArray(item.source) ? item.source : [item.source]).map(String);
-    return { question: item.question.trim(), sources, facts, expect, ...(item.note ? { note: String(item.note) } : {}) };
+    // Where the answer stands, for `--places`: a document of a source, and the page (a PDF) or the line in it.
+    let place = null;
+    if (item.place != null) {
+      const { source, path: document, page, line } = item.place;
+      const number = page ?? line;
+      if (typeof source !== "string" || typeof document !== "string" || !source || !document || !Number.isInteger(number) || number < 1 || (page != null && line != null)) {
+        throw new ConfigError(`${label}: "place" is { "source", "path", and "page" or "line" }, the page or line as a whole number.`);
+      }
+      place = { source, path: document, ...(page != null ? { page } : { line }) };
+    }
+    const words = (item.words ?? []).map(String).filter((wording) => wording.trim().length >= 2);
+    return { question: item.question.trim(), sources, facts, expect, ...(item.note ? { note: String(item.note) } : {}), ...(place ? { place } : {}), ...(words.length ? { words } : {}) };
   });
+}
+
+// The places measure looks this far into the results of the source, as a model does at most, and this far into
+// the document on its own.
+const PLACES_SHOWN = 10;
+const PLACES_DEEP = 100;
+
+/**
+ * Where the passage with the answer comes in a search, without a model: for each question with a `place`, and for
+ * each of its wordings (the question itself, then its `words`), the place among the results of the source, whether
+ * it is among the other places of its document (`also`), and the place in a search inside the document.
+ * A number is the place (1 is first); null is "not among them". The same index gives the same numbers.
+ */
+export async function measurePlaces(arviro, questions, { scope = "all" } = {}) {
+  const rows = [];
+  for (const item of questions) {
+    if (!item.place) continue;
+    const { source, path: document, page, line } = item.place;
+    const holds = (result) => result.read?.path === document && (page != null
+      ? result.page === page
+      : Boolean(result.lines) && Number(result.lines.split("-")[0]) <= line && line <= Number(result.lines.split("-")[1]));
+    const wordings = [];
+    for (const wording of [item.question, ...(item.words || [])]) {
+      const entry = { wording, shown: null, also: false, inside: null };
+      try {
+        const inside = await arviro.search({ source, query: wording, pathPrefix: document, limit: PLACES_DEEP }, scope, { deep: true });
+        const insideAt = inside.results.findIndex(holds);
+        entry.inside = insideAt < 0 ? null : insideAt + 1;
+        // What another place of the document points to: the page, or the first line of the passage.
+        const offset = page ?? (insideAt < 0 ? null : inside.results[insideAt].read.offset);
+        const found = await arviro.search({ source, query: wording, limit: PLACES_SHOWN }, scope);
+        const shownAt = found.results.findIndex(holds);
+        entry.shown = shownAt < 0 ? null : shownAt + 1;
+        entry.also = offset != null && found.results.some((result) => result.read?.path === document && (result.also || []).some((other) => other.read.offset === offset));
+      } catch (error) {
+        entry.error = error.message;
+      }
+      wordings.push(entry);
+    }
+    rows.push({ question: item.question, place: item.place, wordings });
+  }
+  return rows;
+}
+
+/** One line per wording: where the answer's passage comes in the source and inside its document. */
+export function formatPlaces(row, index) {
+  const lines = row.wordings.map((entry, at) => {
+    const head = at === 0 ? `${String(index + 1).padStart(3)}.` : "    ";
+    if (entry.error) return `${head}  ERROR ${entry.error}  ${entry.wording.slice(0, 70)}`;
+    const shown = entry.shown ? `source ${String(entry.shown).padStart(2)}` : entry.also ? "source  + (other place)" : "source  -";
+    const inside = entry.inside ? `document ${String(entry.inside).padStart(3)}` : `document   - (not in the first ${PLACES_DEEP})`;
+    return `${head}  ${shown.padEnd(24)}${inside.padEnd(40)}${at === 0 ? "" : "other words: "}${entry.wording.slice(0, 70)}`;
+  });
+  return lines.join("\n");
+}
+
+/** The counts over the questions, by the words of the question itself and by the best of its wordings. */
+export function summarizePlaces(rows) {
+  const count = (pick, test) => rows.filter((row) => pick(row).some(test)).length;
+  const own = (row) => row.wordings.slice(0, 1);
+  const any = (row) => row.wordings;
+  const table = (pick) => ({
+    shown: count(pick, (entry) => entry.shown != null),
+    shownOrAlso: count(pick, (entry) => entry.shown != null || entry.also),
+    insideFirst5: count(pick, (entry) => entry.inside != null && entry.inside <= 5),
+    insideFirst10: count(pick, (entry) => entry.inside != null && entry.inside <= 10),
+    insideMissing: rows.filter((row) => pick(row).every((entry) => entry.inside == null)).length,
+  });
+  return { questions: rows.length, question: table(own), anyWording: table(any) };
+}
+
+export function formatPlacesSummary(summary) {
+  const line = (title, counts) => `${title.padEnd(22)}${[counts.shown, counts.shownOrAlso, counts.insideFirst5, counts.insideFirst10, counts.insideMissing].map((value) => String(value).padStart(14)).join("")}`;
+  return [
+    `${summary.questions} ${summary.questions === 1 ? "question" : "questions"} with a place`,
+    `${"".padEnd(22)}${["in results", "or in also", "doc first 5", "doc first 10", "doc missing"].map((title) => title.padStart(14)).join("")}`,
+    line("the question's words", summary.question),
+    line("any of the wordings", summary.anyWording),
+  ].join("\n");
 }
 
 /** The facts an answer contains: each fact counts when one of its wordings is in the answer, ignoring case and accents. */

@@ -198,11 +198,15 @@ export function createArviro(config, { embedder = createEmbedder(config.embeddin
    * @param {{ exclude?: { source: string, path: string }[], web?: boolean }} [options]  documents to leave out: the
    *   conversation the question comes from (chat.remember); `web`: the web is a source for this caller
    */
-  async function search({ query, source: sourceId, pathPrefix = "", limit = 5 }, scope = "all", { exclude = [], web: withWeb = false } = {}) {
+  /**
+   * `deep` lifts the limit of ten results to a hundred, for a caller inside the program that measures where a
+   * passage comes (`arviro eval --places`); the tools never pass it.
+   */
+  async function search({ query, source: sourceId, pathPrefix = "", limit = 5 }, scope = "all", { exclude = [], web: withWeb = false, deep = false } = {}) {
     const source = resolveSource(sourceId, scope, { web: withWeb });
     const text = String(query || "").trim();
     if (text.length < 2 || text.length > 500) throw new UserInputError("The query must be between 2 and 500 characters.");
-    const maximum = clampInteger(limit, 1, 10, 5);
+    const maximum = clampInteger(limit, 1, deep ? 100 : 10, 5);
     const warnings = [];
     let outcome;
     if (source.type === "documents") outcome = await searchDocuments(source, text, pathPrefix, maximum, warnings, exclude);

@@ -1145,6 +1145,22 @@ test("arviro eval asks each model the questions through the chat and measures th
   });
   assert.equal(wrong.code, 2);
   assert.match(wrong.stderr, /--runs is a whole number from 1 to 20/);
+  // --places: where the passage with the answer comes in a search; no model is asked.
+  ollama.chats.length = 0;
+  const places = await new Promise((resolve) => {
+    execFile(process.execPath, [cli, "eval", questions, "--config", configPath, "--places"], { timeout: 60_000 }, (error, out, err) => resolve({ code: error?.code ?? 0, stdout: out, stderr: err }));
+  });
+  assert.equal(places.code, 2);
+  assert.match(places.stderr, /No question has a "place"/);
+  const placed = path.join(fixture.root, "eval-places.json");
+  fs.writeFileSync(placed, JSON.stringify([{ question: "How long should I cool a burn?", words: ["bandages"], place: { source: "library", path: "manuals/first-aid.md", line: 9 } }]));
+  const measured = await new Promise((resolve) => {
+    execFile(process.execPath, [cli, "eval", placed, "--config", configPath, "--places"], { timeout: 60_000 }, (error, out, err) => resolve({ code: error?.code ?? 0, stdout: out, stderr: err }));
+  });
+  assert.equal(measured.code, 0, measured.stderr);
+  assert.match(measured.stdout, /^ {2}1\. {2}source {2}1 +document {3}1 +How long should I cool a burn\?\n {6}source {2}\d +document {3}1 +other words: bandages\n\n1 question with a place\n/);
+  assert.match(measured.stdout, /\nthe question's words +1 +1 +1 +1 +0\nany of the wordings +1 +1 +1 +1 +0\n$/);
+  assert.equal(ollama.chats.length, 0);
   // The check round (chat.check, by default after a "not found" answer): the line and the table show what it changed.
   const checkedRun = await new Promise((resolve) => {
     execFile(process.execPath, [cli, "eval", questions, "--config", configPath, "--model", "checker", "--save", path.join(fixture.root, "eval-check")], { timeout: 60_000 }, (error, out, err) => resolve({ code: error?.code ?? 0, stdout: out, stderr: err }));

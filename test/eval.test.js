@@ -30,6 +30,22 @@ test("eval questions are read and checked", () => {
   assert.ok(loadEvalQuestions(example).length >= 5);
 });
 
+test("a question can name the place of its answer and other wordings, for --places", () => {
+  const [paged, lined, plain] = loadEvalQuestions(write("places.json", [
+    { question: "How large is the tank?", words: ["fuel tank litres", " "], place: { source: "library", path: "guides/car.pdf", page: 13 } },
+    { question: "How long to cool a burn?", place: { source: "library", path: "manuals/first-aid.md", line: 9 } },
+    "No place here",
+  ]));
+  assert.deepEqual(paged.place, { source: "library", path: "guides/car.pdf", page: 13 });
+  assert.deepEqual(paged.words, ["fuel tank litres"]);
+  assert.deepEqual(lined.place, { source: "library", path: "manuals/first-aid.md", line: 9 });
+  assert.equal(plain.place, undefined);
+  assert.equal(plain.words, undefined);
+  for (const place of [{ source: "library", path: "a.pdf" }, { source: "library", page: 3 }, { path: "a.pdf", page: 3 }, { source: "library", path: "a.pdf", page: "3" }, { source: "library", path: "a.pdf", page: 3, line: 4 }, { source: "library", path: "a.pdf", page: 0 }]) {
+    assert.throws(() => loadEvalQuestions(write("bad-place.json", [{ question: "Where is it?", place }])), /"place" is/);
+  }
+});
+
 test("facts are found whatever the case and accents; not-found answers are recognised", () => {
   assert.deepEqual(factsIn("Koel de brandwond TIEN minuten met lauw water.", [["ten minutes", "tien minuten"], ["lauw"], ["ijs"]]), [["ten minutes", "tien minuten"], ["lauw"]]);
   assert.deepEqual(factsIn("Café crème", [["cafe creme"]]), [["cafe creme"]]);
