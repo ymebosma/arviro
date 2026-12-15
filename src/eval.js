@@ -143,15 +143,18 @@ export async function replayPlaces(arviro, questions, rows, { scope = "all", mea
     // Whether that answer had all its facts: then a place that was not shown was not needed, and a place that was
     // shown and still gave a wrong answer is the model's miss, not the search's.
     const right = Number.isInteger(row.factsTotal) && row.factsTotal > 0 ? row.factsFound === row.factsTotal : null;
-    const entry = { number: known.number, question: known.item.question, ...(row.model ? { model: row.model } : {}), ...(row.file ? { file: row.file } : {}), ...(row.run ? { run: row.run } : {}), right, searches: 0, shown: 0, also: 0, inside: 0, errors: 0 };
+    const entry = { number: known.number, question: known.item.question, ...(row.model ? { model: row.model } : {}), ...(row.file ? { file: row.file } : {}), ...(row.run ? { run: row.run } : {}), right, searches: 0, shown: 0, also: 0, inside: 0, empty: 0, errors: 0 };
     for (const search of row.searches) {
       const places = known.item.places.filter((place) => place.source === search.source);
       // A search of another source than the answer's cannot show it; it counts as a search that did not.
       entry.searches += 1;
       if (search.pathPrefix) entry.inside += 1;
-      if (!places.length) continue;
+      // The web is not asked again: what it gave then is not what it gives now.
+      if (search.source === WEB_SOURCE) continue;
       try {
         const found = await arviro.search({ source: search.source, query: search.query, pathPrefix: search.pathPrefix || "", limit: PLACES_SCREEN }, scope);
+        // A search that comes back empty is where the model has to decide: another source, other words, or "not found".
+        if (!found.results.length) entry.empty += 1;
         const seen = places.map((place) => shownBy(found, place, place.page ?? offsets.get(key(place)) ?? null));
         if (seen.some((one) => one.shown != null)) entry.shown += 1;
         else if (seen.some((one) => one.also)) entry.also += 1;
@@ -191,7 +194,7 @@ export function formatReplay(replayed) {
     const shown = entries.filter((entry) => entry.shown > 0).length;
     const reach = entries.filter((entry) => entry.shown > 0 || entry.also > 0).length;
     const failed = sum((entry) => entry.errors);
-    return `${String(number).padStart(3)}.  ${entries.length} ${entries.length === 1 ? "answer" : "answers"}, ${sum((entry) => entry.searches)} searches (${sum((entry) => entry.inside)} inside a document): the place among the results in ${shown}, among the results or the other places in ${reach}${failed ? `, ${failed} searches failed` : ""}  ${entries[0].question.slice(0, 60)}`;
+    return `${String(number).padStart(3)}.  ${entries.length} ${entries.length === 1 ? "answer" : "answers"}, ${sum((entry) => entry.searches)} searches (${sum((entry) => entry.inside)} inside a document, ${sum((entry) => entry.empty)} empty): the place among the results in ${shown}, among the results or the other places in ${reach}${failed ? `, ${failed} searches failed` : ""}  ${entries[0].question.slice(0, 60)}`;
   }).join("\n");
 }
 
@@ -221,6 +224,9 @@ export function summarizePlaces(rows, replayed = null) {
       shownOrAlso: replayed.filter((entry) => entry.shown > 0 || entry.also > 0).length,
       never: replayed.filter((entry) => !entry.shown && !entry.also).length,
       searches: replayed.reduce((sum, entry) => sum + entry.searches, 0),
+      // Searches that come back empty now, and the answers that met one.
+      emptySearches: replayed.reduce((sum, entry) => sum + entry.empty, 0),
+      answersWithEmpty: replayed.filter((entry) => entry.empty > 0).length,
       // Against the facts of the answers that have facts: is a miss the search's or the model's?
       ...crossed(replayed),
     } } : {}),
@@ -253,6 +259,7 @@ export function formatPlacesSummary(summary) {
     const { replay } = summary;
     lines.push(`replayed: ${replay.answers} saved answers with ${replay.searches} searches; the place was among the results of a search in ${replay.shown}, among the results or the other places in ${replay.shownOrAlso}, in neither in ${replay.never}`);
     lines.push("  (the searches are asked of the index and the program as they are now: answers saved by a version without other places were not shown them)");
+    lines.push(`  ${replay.emptySearches} of the searches come back empty, in ${replay.answersWithEmpty} of the answers`);
     if (replay.scored) {
       const cross = (title, table) => `  ${title.padEnd(34)}shown and right ${String(table.shownRight).padStart(4)}   shown and wrong ${String(table.shownWrong).padStart(4)}   not shown and right ${String(table.notShownRight).padStart(4)}   not shown and wrong ${String(table.notShownWrong).padStart(4)}`;
       lines.push(`  of the ${replay.scored} answers with facts ("right" is all its facts):`);

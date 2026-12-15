@@ -549,19 +549,21 @@ test("the places measure says where the passage with the answer comes, in the so
     assert.deepEqual([replayed[1].shown, replayed[1].also, replayed[2].shown, replayed[2].also], [1, 0, 0, 0]);
     assert.deepEqual([replayed[0].file, replayed[0].run, replayed[0].right, replayed[1].right, replayed[2].right], ["run.jsonl", 2, false, true, true]);
     // On the screen one line per question; a second answer to a question joins its line.
-    assert.match(formatReplay([...replayed, replayed[1]]), /^ {2}1\. {2}1 answer, 3 searches \(1 inside a document\): the place among the results in 1, among the results or the other places in 1 {2}fuel consumption.*\n {2}2\. {2}2 answers, 2 searches \(0 inside a document\): the place among the results in 2, among the results or the other places in 2 {2}How long.*\n {2}3\. {2}1 answer, 0 searches/);
+    assert.match(formatReplay([...replayed, replayed[1]]), /^ {2}1\. {2}1 answer, 3 searches \(1 inside a document, 1 empty\): the place among the results in 1, among the results or the other places in 1 {2}fuel consumption.*\n {2}2\. {2}2 answers, 2 searches \(0 inside a document, 0 empty\): the place among the results in 2, among the results or the other places in 2 {2}How long.*\n {2}3\. {2}1 answer, 0 searches/);
 
     const summary = summarizePlaces(rows, replayed);
     assert.equal(summary.questions, 4);
     assert.deepEqual([summary.question.screen, summary.question.notFound, summary.question.noMeaning, summary.anyWording.notFound], [2, 1, 4, 1]);
     assert.ok(summary.anyWording.screenOrAlso >= 3 && summary.anyWording.documentFirst10 === 3);
-    assert.deepEqual(summary.replay, { answers: 3, shown: 2, shownOrAlso: 2, never: 1, searches: 4, scored: 3,
+    // The search of the other source found nothing: an empty result, where the model has to decide what to do next.
+    assert.deepEqual(replayed.map((entry) => entry.empty), [1, 0, 0]);
+    assert.deepEqual(summary.replay, { answers: 3, shown: 2, shownOrAlso: 2, never: 1, searches: 4, emptySearches: 1, answersWithEmpty: 1, scored: 3,
       // Shown and wrong is the model's miss; not shown and right did not need the place.
       byResults: { shownRight: 1, shownWrong: 1, notShownRight: 1, notShownWrong: 0 }, byResultsOrAlso: { shownRight: 1, shownWrong: 1, notShownRight: 1, notShownWrong: 0 } });
     assert.match(formatPlaces(burn), /^ {2}2\. {2}screen 1 +source 1\*? \(words 1\/\d+, meaning -\/0\) +document 1\*? of \d+ \(words 1\/\d+, meaning -\/0, \d+ chars\) +How long should I cool a burn\?$/);
     assert.match(formatPlaces(deep), /\n {6}screen (?:\d|\+ \(other place\)) +source \d+\*? .* document \d\*? of 30 .*other words: fuel tank litres\n {6}screen - +source - \(words -\/0, meaning -\/0\) +document - of 30 /);
     assert.match(formatPlacesSummary(summary), /^4 questions with a place\n +first screen +or other place +doc first 5 +doc first 10 +not found +no words +no meaning\nthe question's words +2 /);
-    assert.match(formatPlacesSummary(summary), /\nreplayed: 3 saved answers with 4 searches; the place was among the results of a search in 2, among the results or the other places in 2, in neither in 1\n {2}\(the searches are asked of the index and the program as they are now: answers saved by a version without other places were not shown them\)\n {2}of the 3 answers with facts \("right" is all its facts\):\n {2}by the results +shown and right +1 +shown and wrong +1 +not shown and right +1 +not shown and wrong +0\n {2}by the results or other places +shown and right +1 /);
+    assert.match(formatPlacesSummary(summary), /\nreplayed: 3 saved answers with 4 searches; the place was among the results of a search in 2, among the results or the other places in 2, in neither in 1\n {2}\(the searches are asked of the index and the program as they are now: answers saved by a version without other places were not shown them\)\n {2}1 of the searches come back empty, in 1 of the answers\n {2}of the 3 answers with facts \("right" is all its facts\):\n {2}by the results +shown and right +1 +shown and wrong +1 +not shown and right +1 +not shown and wrong +0\n {2}by the results or other places +shown and right +1 /);
     // A passage that was promoted for a rare word is marked, and the passage of the document is named.
     assert.equal(typeof heading.document.passage, "number");
     assert.equal(typeof heading.document.promoted, "boolean");

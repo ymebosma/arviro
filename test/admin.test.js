@@ -1169,7 +1169,7 @@ test("arviro eval asks each model the questions through the chat and measures th
     execFile(process.execPath, [cli, "eval", placed, "--config", configPath, "--places", "--replay", path.join(saveTo, fs.readdirSync(saveTo)[0]), "--save", path.join(fixture.root, "eval-places")], { timeout: 60_000 }, (error, out, err) => resolve({ code: error?.code ?? 0, stdout: out, stderr: err }));
   });
   assert.equal(replayedRun.code, 0, replayedRun.stderr);
-  assert.match(replayedRun.stdout, /\nthe searches of the saved answers, asked again:\n {2}1\. {2}1 answer, 1 searches \(0 inside a document\): the place among the results in 1, among the results or the other places in 1 {2}How long/);
+  assert.match(replayedRun.stdout, /\nthe searches of the saved answers, asked again:\n {2}1\. {2}1 answer, 1 searches \(0 inside a document, 0 empty\): the place among the results in 1, among the results or the other places in 1 {2}How long/);
   assert.match(replayedRun.stdout, /\nreplayed: 1 saved answers with 1 searches; the place was among the results of a search in 1, /);
   assert.match(replayedRun.stdout, /\n {2}\(the searches are asked of the index and the program as they are now/);
   const replayLine = fs.readFileSync(replayedRun.stdout.trim().split("\n").at(-1).slice("places: ".length), "utf8").trim().split("\n").map((line) => JSON.parse(line)).find((line) => line.replay);
