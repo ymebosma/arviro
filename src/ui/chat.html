@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body class="chatpage">
+ <div class="chatcolumn">
   <header class="chatbar">
     <h1 id="name">Arviro</h1>
     <span class="row">
@@ -27,16 +28,29 @@
   <main id="messages"></main>
   <p id="hello" class="muted hello"></p>
 
-  <p id="web-row" class="webrow hidden">
-    <label><input type="checkbox" id="web"> <span data-text="web">Also search the internet</span></label>
+  <div class="webrow">
+    <button type="button" id="sources-open" class="secondary small hidden">Sources</button>
+    <label id="web-row" class="hidden"><input type="checkbox" id="web"> <span data-text="web">Also search the internet</span></label>
     <span id="web-note" class="muted hidden" data-text="webNote">The questions of this conversation also go to a search service on the internet.</span>
-  </p>
+  </div>
 
   <form id="form" class="row composer">
     <textarea id="input" rows="2" class="grow" data-placeholder="ask" placeholder="Ask something about the library…"></textarea>
     <button type="submit" id="send" data-text="send">Send</button>
     <button type="button" id="stop" class="secondary hidden" data-text="stop">Stop</button>
   </form>
+
+ </div>
+
+  <aside id="sources" class="sources hidden" aria-labelledby="sources-title">
+    <div class="row between">
+      <h2 id="sources-title" data-text="sources">Sources</h2>
+      <button type="button" id="sources-close" class="secondary small" data-text="close">Close</button>
+    </div>
+    <p id="sources-note" class="muted"></p>
+    <label class="sourceall"><input type="checkbox" id="sources-all" checked> <span data-text="allSources">All sources</span></label>
+    <div id="sources-list"></div>
+  </aside>
 
   <dialog id="list">
     <div class="row between">

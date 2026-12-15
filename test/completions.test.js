@@ -316,6 +316,15 @@ async function pageTurn(base, route, messages, headers = {}) {
   return { response, text, events, answer };
 }
 
+// The sources as the chat page gets them: all of them on /chat/, without the private one on /public/chat/.
+const PUBLIC_SOURCES = [
+  { id: "library", description: "Test library", kind: "documents" },
+  { id: "wikipedia", description: "Offline wikipedia (Kiwix)", kind: "book", language: "nl" },
+  { id: "wikivoyage", description: "Offline wikivoyage (Kiwix)", kind: "book", language: "nl" },
+  { id: "maps", description: "OpenStreetMap places and amenities (test), with distances", kind: "map" },
+];
+const ALL_SOURCES = [PUBLIC_SOURCES[0], { id: "wiki", description: "Private notes", kind: "documents" }, ...PUBLIC_SOURCES.slice(1)];
+
 test("the chat page: its files, what it needs to start, and a turn as events", async () => {
   const page = await fetch(`${server.url}/chat/`);
   assert.equal(page.status, 200);
@@ -331,8 +340,8 @@ test("the chat page: its files, what it needs to start, and a turn as events", a
   const health = await (await fetch(`${server.url}/health`)).json();
   assert.deepEqual([health.endpoints.chatPage, health.endpoints.publicChatPage], ["/chat/", "/public/chat/"]);
 
-  assert.deepEqual(await (await fetch(`${server.url}/chat/api/info`)).json(), { name: "Bieb", ready: true, problem: null, web: false });
-  assert.deepEqual(await (await fetch(`${server.url}/public/chat/api/info`)).json(), { name: "Bieb", ready: true, problem: null, web: false });
+  assert.deepEqual(await (await fetch(`${server.url}/chat/api/info`)).json(), { name: "Bieb", ready: true, problem: null, web: false, sources: ALL_SOURCES });
+  assert.deepEqual(await (await fetch(`${server.url}/public/chat/api/info`)).json(), { name: "Bieb", ready: true, problem: null, web: false, sources: PUBLIC_SOURCES });
 
   ollama.chats.length = 0;
   const turn = await pageTurn(server.url, "/chat", [user("How do I treat a burn?")]);
@@ -347,6 +356,48 @@ test("the chat page: its files, what it needs to start, and a turn as events", a
   // The server's own model and prompt; the page chooses neither.
   assert.equal(ollama.chats[0].model, "chatty:latest");
   assert.match(ollama.chats[0].messages[0].content, /^You are Bieb, the test assistant\./);
+});
+
+test("the chat page: the reader chooses the sources of a conversation, inside the scope of the page", async () => {
+  const sourcesOf = (request) => request.tools.find((tool) => tool.function.name === "search_library").function.parameters.properties.source.enum;
+  const turnWith = async (route, sources) => {
+    ollama.chats.length = 0;
+    const response = await fetch(`${server.url}${route}/api/chat`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ messages: [user("How do I treat a burn?")], sources }) });
+    await response.text();
+    return { status: response.status, request: ollama.chats[0] };
+  };
+  // Without a choice, and with every source ticked, the request to the model is what it always was.
+  const plain = await turnWith("/chat", undefined);
+  assert.deepEqual(sourcesOf(plain.request), ["library", "wiki", "wikipedia", "wikivoyage", "maps"]);
+  assert.doesNotMatch(plain.request.messages[0].content, /chosen the sources/);
+  const every = await turnWith("/chat", ["maps", "wikivoyage", "wikipedia", "wiki", "library"]);
+  assert.deepEqual(every.request.messages[0], plain.request.messages[0]);
+  assert.deepEqual(every.request.tools, plain.request.tools);
+  // Two sources ticked: the tools name and take those two, and the model is told that the choice is the user's.
+  const two = await turnWith("/chat", ["wikipedia", "library", "no-such-source", 7]);
+  assert.equal(two.status, 200);
+  assert.deepEqual(sourcesOf(two.request), ["library", "wikipedia"]);
+  const read = two.request.tools.find((tool) => tool.function.name === "read_document").function.parameters.properties.source.enum;
+  assert.deepEqual(read, ["library", "wikipedia"]);
+  const description = two.request.tools.find((tool) => tool.function.name === "search_library").function.parameters.properties.source.description;
+  assert.match(description, /- library: Test library/);
+  assert.doesNotMatch(description, /wiki:|wikivoyage|maps/);
+  assert.match(two.request.messages[0].content, /\(Note from Arviro: the user has chosen the sources to search in this conversation: "library", "wikipedia"\. Only these can be searched now; the library has other sources too\. When the chosen sources do not have the answer, say that it is not in the chosen sources, not that the library does not have it\.\)$/);
+  // The public page: a private source that is ticked does not count, whatever the page sends.
+  const open = await turnWith("/public/chat", ["wiki", "library"]);
+  assert.equal(open.status, 200);
+  assert.deepEqual(sourcesOf(open.request), ["library"]);
+  assert.doesNotMatch(JSON.stringify(open.request), /Private notes|"wiki"/);
+  const onlyPrivate = await fetch(`${server.url}/public/chat/api/chat`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ messages: [user("hi")], sources: ["wiki"] }) });
+  assert.equal(onlyPrivate.status, 400);
+  assert.deepEqual(await onlyPrivate.json(), { error: "Choose at least one source to search." });
+  // Nothing ticked, or something that is no list: no source, and all of them.
+  assert.equal((await turnWith("/chat", [])).status, 400);
+  assert.deepEqual(sourcesOf((await turnWith("/chat", "library")).request), ["library", "wiki", "wikipedia", "wikivoyage", "maps"]);
+  // The choice is the chat page's: a chat app on /v1 names no sources.
+  ollama.chats.length = 0;
+  assert.equal((await ask(server.url, "/v1", { messages: [user("How do I treat a burn?")], sources: ["library"] })).status, 200);
+  assert.deepEqual(sourcesOf(ollama.chats[0]), ["library", "wiki", "wikipedia", "wikivoyage", "maps"]);
 });
 
 test("the chat page sends texts only: a system prompt, a model and tool results from the page are left out", async () => {
@@ -472,7 +523,7 @@ test("from another address than the computer's own: the chat page answers, the a
   const open = await startServer({ host: "0.0.0.0", port, allowedHosts: [`${address}:${port}`] });
   try {
     assert.equal((await fetch(`${base}/chat/`)).status, 200);
-    assert.deepEqual(await (await fetch(`${base}/chat/api/info`)).json(), { name: "Bieb", ready: true, problem: null, web: false });
+    assert.deepEqual(await (await fetch(`${base}/chat/api/info`)).json(), { name: "Bieb", ready: true, problem: null, web: false, sources: ALL_SOURCES });
     const turn = await pageTurn(base, "/chat", [user("How do I treat a burn?")], { origin: base });
     assert.equal(turn.response.status, 200);
     assert.match(turn.answer, /^Found: /);
@@ -503,11 +554,11 @@ test("from another address than the computer's own: the chat page answers, the a
     assert.equal((await fetch(`${base}/chat/`)).status, 200);
     assert.equal((await fetch(`${base}/chat/chat.js`, { headers: { origin: base } })).status, 200, "a browser asks for a module script with the page's Origin");
     assert.equal((await fetch(`${base}/chat/chat.js`, { headers: { origin: "http://evil.example" } })).status, 403);
-    assert.deepEqual(await (await fetch(`${base}/chat/api/info`)).json(), { name: "Bieb", ready: false, web: false, problem: `Questions cannot be asked from this address yet. The owner adds "${address}:${port}" to server.allowedHosts in the configuration of Arviro.`, unlisted: `${address}:${port}` });
+    assert.deepEqual(await (await fetch(`${base}/chat/api/info`)).json(), { name: "Bieb", ready: false, web: false, problem: `Questions cannot be asked from this address yet. The owner adds "${address}:${port}" to server.allowedHosts in the configuration of Arviro.`, unlisted: `${address}:${port}`, sources: [] });
     assert.equal((await fetch(`${base}/chat/api/info`, { headers: { origin: base } })).status, 403);
     assert.equal((await pageTurn(base, "/chat", [user("How do I treat a burn?")], { origin: base })).response.status, 403);
     // On the computer itself nothing is missing.
-    assert.deepEqual(await (await fetch(`http://127.0.0.1:${port}/chat/api/info`)).json(), { name: "Bieb", ready: true, problem: null, web: false });
+    assert.deepEqual(await (await fetch(`http://127.0.0.1:${port}/chat/api/info`)).json(), { name: "Bieb", ready: true, problem: null, web: false, sources: ALL_SOURCES });
   } finally {
     await unlisted.close();
   }
@@ -530,7 +581,7 @@ test("from another address than the computer's own: the chat page answers, the a
 test("the chat page says in safe words when the chat cannot answer", async () => {
   const noModel = await startServer({}, { model: null, url: "http://127.0.0.1:9" });
   try {
-    assert.deepEqual(await (await fetch(`${noModel.url}/chat/api/info`)).json(), { name: "Bieb", ready: false, problem: "Ollama is not reachable on the server.", web: false });
+    assert.deepEqual(await (await fetch(`${noModel.url}/chat/api/info`)).json(), { name: "Bieb", ready: false, problem: "Ollama is not reachable on the server.", web: false, sources: ALL_SOURCES });
   } finally {
     await noModel.close();
   }

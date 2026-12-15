@@ -106,6 +106,7 @@ node bin/arviro.js read library manuals/water.md
 
 - The page answers from all sources; `/public/chat/` is the same page for the public sources only. They follow the rules of `/mcp` and `/public/mcp`: with `server.authToken` or `server.publicToken` set, the page asks for that token; without one it asks for nothing and shows nothing about tokens.
 - The model is the one of `chat.model` (or the first chat model Ollama has), with the prompt and the aids of the Chat tab. Thinking, lookups and notes are folded away under each answer.
+- **Sources**, beside the chat on a wide screen and behind a button above the question box on a phone, lists the sources of the page with their descriptions: documents, books and encyclopedias, maps. All are ticked at the start of a conversation. With some ticks taken away, the assistant can search only the ticked sources in that conversation, and is told that the choice is the reader's, so that it says "not in the chosen sources" instead of "not in the library". The choice is kept with the conversation on the device. On `/public/chat/` the list holds the public sources only, and a private source cannot be chosen there whatever the page sends.
 - **Conversations** lists the earlier conversations of that device. They are kept in the browser of the device, not shared between devices; with `chat.remember` the server also saves each conversation in the library, as it does for a chat app.
 - The page's own words are in English, Dutch, German or French, after the browser's language.
 

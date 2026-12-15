@@ -19,7 +19,8 @@ export function chatPageFile(name) {
 }
 
 /**
- * What the page needs before the first question: the assistant's name, and whether the chat can answer.
+ * What the page needs before the first question: the assistant's name, whether the chat can answer, and the
+ * sources of the scope with their descriptions.
  * `problem` is for the reader of the page, in safe words.
  * @param {object} arviro
  * @param {"all"|"public"} scope
@@ -45,5 +46,13 @@ export async function chatPageInfo(arviro, scope, models, unlisted = null) {
     else if (!found.length) info.problem = "Ollama on the server has no chat model yet.";
   }
   info.ready = !info.problem;
+  // The sources of this scope, for the reader to choose from: what the tools tell any chat app of the scope.
+  // Not at an address the server takes no questions from.
+  info.sources = unlisted != null ? [] : arviro.sources(scope).map((source) => ({
+    id: source.id,
+    description: String(source.description || ""),
+    kind: source.type === "kiwix" ? "book" : source.type === "maps" ? "map" : "documents",
+    ...(source.type === "kiwix" && source.language ? { language: source.language } : {}),
+  }));
   return info;
 }
