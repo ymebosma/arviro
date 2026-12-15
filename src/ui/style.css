@@ -115,4 +115,43 @@ body.chatpage .msg { max-width: 92%; }
 #list-items { list-style: none; padding: 0; margin: 8px 0 0; max-height: 60vh; overflow: auto; border-top: 1px solid var(--line); }
 #list-items li { display: flex; gap: 8px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--line); }
 button.link { background: none; border: none; color: var(--text); text-align: left; padding: 4px 0; overflow-wrap: anywhere; }
-.webrow { margin: 0; padding: 6px 0 0; font-size: 14px; display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; }
+.webrow { margin: 0; padding: 6px 0; font-size: 14px; display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; }
+
+/* The chat page with the sources of the library beside it: a column of its own on a wide screen, a panel over the
+   chat on a narrow one. */
+body.chatpage { max-width: none; flex-direction: row; justify-content: center; gap: 0 20px; }
+.chatcolumn { display: flex; flex-direction: column; flex: 1 1 auto; min-width: 0; max-width: 760px; height: 100%; }
+.sources { flex: 0 0 340px; box-sizing: border-box; height: 100%; overflow: auto; padding: 12px 0 12px 16px; border-left: 1px solid var(--line); font-size: 14px; }
+.sources h2 { font-size: 16px; margin: 0; }
+/* A group of sources: a tick for all of it, how many are ticked, and the sources behind a fold. */
+.sourcegroup { border-bottom: 1px solid var(--line); padding: 2px 0 4px; }
+.sourcegroup > summary { cursor: pointer; padding: 6px 0 4px; font-weight: 600; }
+.sourcegroup > summary input { margin: 0 8px 0 6px; vertical-align: -1px; }
+.sourcegroup > summary .count { float: right; font-weight: 400; }
+.sourcegroup .source { padding-left: 20px; }
+/* The title, what the ticks mean and "all sources" stay in view while the list scrolls. */
+.sourceshead { position: sticky; top: -12px; z-index: 1; background: var(--bg); padding: 12px 0 0; margin-top: -12px; border-bottom: 1px solid var(--line); }
+.sources label { display: flex; gap: 8px; align-items: flex-start; padding: 3px 0 0; cursor: pointer; }
+.sources label input { margin-top: 3px; flex: 0 0 auto; }
+.sources .sourcename { overflow-wrap: anywhere; }
+.sources .sourceall { font-weight: 600; padding: 2px 0 8px; }
+.sources #sources-note { margin: 6px 0; }
+/* One line of a description; a tap shows all of it. */
+.sourcemore { margin: 0 0 2px 21px; font-size: 13px; }
+.sourcemore summary { cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sourcemore[open] summary { white-space: normal; }
+.sourcemore p { margin: 2px 0 4px 13px; overflow-wrap: anywhere; }
+/* The owner's own line for readers is short and shown whole. */
+.sourcemore.about { padding-left: 13px; overflow-wrap: anywhere; }
+.sourcemore.plain { padding-left: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#sources-close { display: none; }
+@media (max-width: 999px) {
+  #sources-open:not(.hidden) { display: inline-block; }
+  body.sources-open .chatcolumn { visibility: hidden; }
+  .sources { display: none; }
+  body.sources-open .sources:not(.hidden) { display: block; position: fixed; inset: 0; z-index: 5; background: var(--bg); border-left: 0; padding: 12px 12px calc(12px + env(safe-area-inset-bottom)); }
+  body.sources-open #sources-close { display: inline-block; }
+}
+@media (min-width: 1000px) {
+  #sources-open { display: none; }
+}

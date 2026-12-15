@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test, { after, before } from "node:test";
 import { createArviro } from "../src/arviro.js";
-import { articleLines, parseSearchXml } from "../src/kiwix.js";
+import { articleLines, parseSearchXml, refreshTarget } from "../src/kiwix.js";
 import { UserInputError } from "../src/text.js";
 import { conceptEmbedder, fixtureConfig, makeFixture, MDWIKI_BOOK, startFakeKiwix, WIKIPEDIA_BOOK, WIKIVOYAGE_BOOK } from "./helpers.js";
 import fs from "node:fs";
@@ -131,6 +131,52 @@ test("only article links of the source's own books can be read", async () => {
     await assert.rejects(arviro.read({ source: "wikipedia", path: attempt }), UserInputError, attempt);
   }
   await assert.rejects(arviro.read({ source: "wikipedia", path: `/kiwix/content/${WIKIPEDIA_BOOK}/Does_not_exist` }), /does not exist/);
+});
+
+test("a redirect that a book holds as a page is followed, inside the books of the source", async () => {
+  const book = `/kiwix/content/${WIKIPEDIA_BOOK}`;
+  // The page it leads to is shown, from the section the redirect names, and the result says which page that is.
+  const led = await arviro.read({ source: "wikipedia", path: `${book}/Zuurdesembrood` });
+  assert.deepEqual(led.text.split("\n"), [
+    "source: wikipedia",
+    `path: ${book}/Brood`,
+    "title: Brood",
+    'note: the link leads on to this page, section "Zuurdesembroden"; read on with this path',
+    "lines: 3-4 of 4",
+    "3: Zuurdesembroden",
+    "4: Voed de starter met 50 gram meel.",
+  ]);
+  // A later part of the page is read by its offset, as any page.
+  const top = await arviro.read({ source: "wikipedia", path: `${book}/Zuurdesembrood`, offset: 2, limit: 1 });
+  assert.deepEqual(top.text.split("\n").slice(3), ["note: the link leads on to this page; read on with this path", "lines: 2-2 of 4", "2: Brood wordt gebakken van meel en water.", "more: continue with offset 3"]);
+  // Two redirects in a row; without a section the page starts at its top.
+  const twice = await arviro.read({ source: "wikipedia", path: `${book}/Desem` });
+  assert.match(twice.text, new RegExp(`^source: wikipedia\\npath: ${book}/Brood\\ntitle: Brood\\nnote: the link leads on to this page, section "Zuurdesembroden"`));
+  // A circle, a target outside the server, in a book of another source, or one that does not exist: the page as it is.
+  for (const [name, title] of [["Kring_A", "Kring B"], ["Naar_buiten", "Naar buiten"], ["Naar_ander_boek", "Naar ander boek"], ["Naar_niets", "Naar niets"]]) {
+    const stays = await arviro.read({ source: "wikipedia", path: `${book}/${name}` });
+    assert.match(stays.text, new RegExp(`\\ntitle: ${title}\\n`), name);
+    assert.doesNotMatch(stays.text, /Dehydration|dry mouth/, name);
+  }
+  assert.ok(!fake.requests.some((request) => request.includes("example.org") || request.includes(`${MDWIKI_BOOK}/Dehydration`)), "nothing outside the source's books was asked for");
+  // A page that is read directly has no note.
+  assert.doesNotMatch((await arviro.read({ source: "wikipedia", path: `${book}/Brood` })).text, /note:/);
+});
+
+test("refreshTarget reads the target of a redirect page and nothing else", () => {
+  assert.equal(refreshTarget(`<html><head><title>T</title><meta http-equiv="refresh" content="0;URL='./Cookbook:Bread#Sourdough_Breads'" /></head></html>`), "./Cookbook:Bread#Sourdough_Breads");
+  assert.equal(refreshTarget(`<META HTTP-EQUIV='Refresh' CONTENT='0; url="Other_page"'>`), "Other_page");
+  assert.equal(refreshTarget(`<meta charset="utf-8"><meta content="0;url=Other" http-equiv="refresh">`), "Other");
+  assert.equal(refreshTarget(`<meta http-equiv=refresh content=0;url=Other>`), "Other");
+  assert.equal(refreshTarget(`<meta name="description" content="see url=Other"><p>http-equiv refresh url=Elsewhere</p>`), null);
+  assert.equal(refreshTarget(`<meta http-equiv="refresh" content="30">`), null);
+  assert.equal(refreshTarget(""), null);
+  // Only the head of a page is looked at, and a page of unclosed tags costs little.
+  assert.equal(refreshTarget(`${"x".repeat(9000)}<meta http-equiv="refresh" content="0;url=Late">`), null);
+  const started = Date.now();
+  refreshTarget("<meta ".repeat(200_000));
+  refreshTarget(`<meta http-equiv="refresh" ${"content ".repeat(100_000)}`);
+  assert.ok(Date.now() - started < 1000);
 });
 
 test("a PDF or picture inside a book is refused in words, not returned as bytes", async () => {

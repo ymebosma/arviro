@@ -54,11 +54,13 @@ function renderMarkdown(text) {
  * @param {boolean} [options.quiet]  thinking, lookups and notes of a turn go into one folded block, and the page
  *   keeps what the user and the assistant wrote, not the lookups (as a chat app does)
  * @param {object} [options.labels]  words that replace those of LABELS
+ * @param {(text: string) => string} [options.shown]  what an answer looks like on the page (a page can show its own
+ *   names in it); the conversation keeps the answer as the model wrote it
  * @param {(busy: boolean) => void} [options.onBusy]
  * @param {() => void} [options.onUnauthorized]  the server asked for its token
  * @param {(history: object[]) => void} [options.onChange]  the conversation grew by a question or an answer
  */
-export function createChatView({ list, quiet = false, labels = {}, onBusy = () => {}, onUnauthorized = () => {}, onChange = () => {} }) {
+export function createChatView({ list, quiet = false, labels = {}, shown = (text) => text, onBusy = () => {}, onUnauthorized = () => {}, onChange = () => {} }) {
   const words = { ...LABELS, ...labels };
   const view = { history: [], busy: false };
   let controller = null;
@@ -75,7 +77,7 @@ export function createChatView({ list, quiet = false, labels = {}, onBusy = () =
   /** An assistant bubble shows its text as Markdown; the raw text is kept on the node. */
   function setAnswer(bubble, text) {
     bubble.dataset.raw = text;
-    bubble.replaceChildren(...renderMarkdown(text));
+    bubble.replaceChildren(...renderMarkdown(shown(text)));
   }
 
   const callLabel = (name, args) => (name === "search_library" ? words.searched(args.source || "", args.query || "", args.pathPrefix || "")

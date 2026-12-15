@@ -71,6 +71,13 @@ export function rememberNote(source) {
   return `(Note from Arviro: this conversation is saved when you have answered. A later conversation can find it with ${TOOL_SEARCH} in the source "${source}"; a search now does not show this conversation itself. When the user asks you to remember something, say that it is kept there; you cannot write anything yourself.)`;
 }
 /**
+ * What the model is told when the reader of the chat page chose the sources to search. The tools then name these
+ * sources alone; without this a model says "not in the library" of what the rest of the library may have.
+ */
+export function sourcesNote(ids) {
+  return `(Note from Arviro: the user has chosen the sources to search in this conversation: ${ids.map((id) => `"${id}"`).join(", ")}. Only these can be searched now; the library has other sources too. When the chosen sources do not have the answer, say that it is not in the chosen sources, not that the library does not have it.)`;
+}
+/**
  * What the model is told when the reader has switched the web on for the conversation.
  * It names no kind of thing as an example: when it named the user's car, questions about a car went to the web
  * although the library had the manual. A small model reads an example as a hint for where to look.
@@ -200,8 +207,8 @@ export function createChat({ getArviro, guard, version, log = () => {}, fetchImp
   }
 
   /** An MCP client connected to a fresh in-memory server for this conversation turn. */
-  async function connectTools(arviro, sessionKey, scope, exclude, web) {
-    const server = createMcpServer(arviro, { scope, guard, version, log, sessionKey, exclude, web });
+  async function connectTools(arviro, sessionKey, scope, exclude, web, only) {
+    const server = createMcpServer(arviro, { scope, guard, version, log, sessionKey, exclude, web, only });
     const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
     const client = new Client({ name: "arviro-chat", version });
     await Promise.all([server.connect(serverSide), client.connect(clientSide)]);
@@ -229,8 +236,10 @@ export function createChat({ getArviro, guard, version, log = () => {}, fetchImp
    *   (a chat app keeps only the text): a source an earlier answer named already was checked in its own turn
    * @param {boolean} [options.web]  the reader switched the web on for this conversation; it only counts when the
    *   owner has switched it on too (web.search)
+   * @param {string[]|null} [options.sources]  ids of the sources the reader chose for this conversation (the chat
+   *   page); those outside the scope do not count, and all of the scope's sources is the same as no choice
    */
-  async function* run({ messages, model, signal, sessionKey = "chat", scope = "all", answersOnly = false, web = false }) {
+  async function* run({ messages, model, signal, sessionKey = "chat", scope = "all", answersOnly = false, web = false, sources: wanted = null }) {
     const arviro = getArviro();
     const { config } = arviro;
     if (config.embedding.provider !== "ollama" && !config.chat.url) throw new UserInputError("The chat needs Ollama; set embedding.url or chat.url.");
@@ -238,10 +247,15 @@ export function createChat({ getArviro, guard, version, log = () => {}, fetchImp
     const chosen = String(model || config.chat.model || "").trim();
     if (!chosen) throw new UserInputError("Choose a model first.");
     if (!arviro.sources(scope).length) throw new UserInputError(scope === "all" ? "There are no sources yet; add some under Library." : "There are no public sources yet.");
+    // The sources the reader chose for this conversation, of those of the scope; all of them is no choice at all.
+    const inScope = arviro.sources(scope);
+    const chosenSources = Array.isArray(wanted) ? inScope.filter((source) => wanted.includes(source.id)) : inScope;
+    if (!chosenSources.length) throw new UserInputError("Choose at least one source to search.");
+    const only = chosenSources.length < inScope.length ? chosenSources.map((source) => source.id) : null;
     // The source that keeps the conversations of this scope, when the model can search it.
-    const kept = arviro.sources(scope).find((source) => source.id === config.chat.remember[scope])?.id;
+    const kept = chosenSources.find((source) => source.id === config.chat.remember[scope])?.id;
     const useWeb = web === true && arviro.web.enabled;
-    const history = [{ role: "system", content: `${systemPrompt(config)}${kept ? `\n\n${rememberNote(kept)}` : ""}${useWeb ? `\n\n${webNote()}` : ""}` }, ...cleanHistory(messages)];
+    const history = [{ role: "system", content: `${systemPrompt(config)}${kept ? `\n\n${rememberNote(kept)}` : ""}${useWeb ? `\n\n${webNote()}` : ""}${only ? `\n\n${sourcesNote(only)}` : ""}` }, ...cleanHistory(messages)];
     const ledger = ledgerFromHistory(history);
     const namedBefore = answersOnly ? earlierAnswers(history) : "";
     // The numbers the conversation holds apart from the lookups: the user's own, earlier answers, Arviro's notes.
@@ -253,7 +267,7 @@ export function createChat({ getArviro, guard, version, log = () => {}, fetchImp
     // The conversation as it is remembered (chat.remember): a search leaves its own document out, and the answer
     // of this turn is saved with it.
     const remembered = memory?.open(messages, scope) ?? null;
-    const tools = await connectTools(arviro, sessionKey, scope, remembered?.exclude ?? [], useWeb);
+    const tools = await connectTools(arviro, sessionKey, scope, remembered?.exclude ?? [], useWeb, only);
 
     /** One request to Ollama, streamed. Returns { content, toolCalls, doneReason, cut } once the model is done. */
     async function* ask({ outgoing, offerTools, think, budget, numPredict = config.chat.numPredict }) {

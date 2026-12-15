@@ -300,6 +300,20 @@ const ARTICLES = {
   [`/kiwix/content/${WIKIPEDIA_BOOK}/Once_Upon_a_Time..._in_Hollywood`]: { title: "Once Upon a Time... in Hollywood", snippet: "Once Upon a Time... in Hollywood is een film uit 2019." },
 };
 
+const refresh = (title, target) => `<html><head><title>${title}</title><meta http-equiv="refresh" content="0;URL='${target}'" /></head><body><h1>${title}</h1></body></html>`;
+// Pages that are served but not found by the stand-in's search: redirects written as pages, as a book made from a
+// wiki holds them, and what they lead to.
+const PAGES = {
+  [`/kiwix/content/${WIKIPEDIA_BOOK}/Zuurdesembrood`]: refresh("Zuurdesembrood", "./Brood#Zuurdesembroden"),
+  [`/kiwix/content/${WIKIPEDIA_BOOK}/Brood`]: "<html><head><title>Brood</title></head><body><h1>Brood</h1><p>Brood wordt gebakken van meel en water.</p><h2 id=\"Zuurdesembroden\"><span>Zuurdesembroden</span></h2><p>Voed de starter met 50 gram meel.</p></body></html>",
+  [`/kiwix/content/${WIKIPEDIA_BOOK}/Desem`]: refresh("Desem", "Zuurdesembrood"),
+  [`/kiwix/content/${WIKIPEDIA_BOOK}/Kring_A`]: refresh("Kring A", "./Kring_B"),
+  [`/kiwix/content/${WIKIPEDIA_BOOK}/Kring_B`]: refresh("Kring B", "./Kring_A"),
+  [`/kiwix/content/${WIKIPEDIA_BOOK}/Naar_buiten`]: refresh("Naar buiten", "http://example.org/elders"),
+  [`/kiwix/content/${WIKIPEDIA_BOOK}/Naar_ander_boek`]: refresh("Naar ander boek", `../${MDWIKI_BOOK}/Dehydration`),
+  [`/kiwix/content/${WIKIPEDIA_BOOK}/Naar_niets`]: refresh("Naar niets", "./Bestaat_niet"),
+};
+
 /** A minimal stand-in for kiwix-serve with a few articles. Returns { port, requests, close }. */
 export async function startFakeKiwix() {
   const requests = [];
@@ -322,6 +336,12 @@ export async function startFakeKiwix() {
         .map(([link, article]) => ({ value: article.title, label: article.title, kind: "path", path: link.split("/").at(-1) }));
       res.writeHead(200, { "content-type": "application/json" });
       return res.end(JSON.stringify([...items, { value: term, label: "containing", kind: "pattern" }]));
+    }
+    // A redirect of the wiki that the book holds as a small page, and the page it leads to.
+    const page = PAGES[decodeURIComponent(url.pathname)];
+    if (page) {
+      res.writeHead(200, { "content-type": "text/html" });
+      return res.end(page);
     }
     const article = ARTICLES[decodeURIComponent(url.pathname)];
     if (article) {

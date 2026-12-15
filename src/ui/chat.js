@@ -1,13 +1,21 @@
 // The chat page: the chat alone, for any device that can reach the server (see src/chatpage.js).
 // The addresses are relative, so the same page serves /chat/ (all sources) and /public/chat/ (public sources).
 // Earlier conversations are kept in this browser only; the server gets a conversation when a question is sent.
-import { createChatView, el } from "./chatview.js";
+import { createChatView, el, LABELS } from "./chatview.js";
 
 const $ = (selector) => document.querySelector(selector);
 const STORE = `arviro-conversations:${location.pathname}`;
 const TOKEN = `arviro-chat-token:${location.pathname}`;
 const MAX_CONVERSATIONS = 100;
 const TITLE_CHARS = 70;
+// A description of one sentence up to this length fits on its line in the list of sources.
+const SHORT_DESCRIPTION = 30;
+// The beginning of a description that is left off in the list: a name of at most so many characters, then
+// brackets that close with a colon within so many.
+const LEAD_NAME_CHARS = 60;
+const LEAD_CHARS = 200;
+// On a narrow screen the groups start folded, unless the whole list is this short.
+const OPEN_LIST = 8;
 
 // The page's own words, in the browser's language where it is one of these.
 const TEXTS = {
@@ -17,6 +25,8 @@ const TEXTS = {
     unlisted: (address) => `Questions cannot be asked from this address yet. The owner adds "${address}" to server.allowedHosts in the configuration of Arviro.`,
     hello: (name) => `Ask a question; ${name} looks it up in the library.`,
     web: "Also search the internet", webNote: "The questions of this conversation also go to a search service on the internet.",
+    sources: "Sources", allSources: "All sources", kinds: { documents: "Documents", book: "Books and encyclopedias", map: "Maps" },
+    sourcesAll: (name) => `${name} searches all sources.`, sourcesSome: (name, count, total) => `${name} searches only the ${count} ticked ${count === 1 ? "source" : "sources"} of ${total}, in this conversation.`, sourcesNone: "Tick at least one source.", sourcesButton: (count, total) => (count < total ? `Sources: ${count} of ${total}` : "Sources: all"),
     labels: {},
   },
   nl: {
@@ -25,6 +35,8 @@ const TEXTS = {
     unlisted: (address) => `Vanaf dit adres kunnen nog geen vragen worden gesteld. De eigenaar zet "${address}" in server.allowedHosts in de configuratie van Arviro.`,
     hello: (name) => `Stel een vraag; ${name} zoekt het op in de bibliotheek.`,
     web: "Ook op internet zoeken", webNote: "De vragen van dit gesprek gaan ook naar een zoekdienst op internet.",
+    sources: "Bronnen", allSources: "Alle bronnen", kinds: { documents: "Documenten", book: "Boeken en encyclopedieën", map: "Kaarten" },
+    sourcesAll: (name) => `${name} zoekt in alle bronnen.`, sourcesSome: (name, count, total) => `${name} zoekt in dit gesprek alleen in de ${count} aangevinkte ${count === 1 ? "bron" : "bronnen"} van de ${total}.`, sourcesNone: "Vink minstens één bron aan.", sourcesButton: (count, total) => (count < total ? `Bronnen: ${count} van ${total}` : "Bronnen: alle"),
     labels: {
       thinking: "Denkt na…", thought: "Nagedacht", working: "Bezig…", stopped: "[gestopt]",
       searched: (source, query) => (source === "web" ? `Op internet gezocht: "${query}"` : `Gezocht in ${source || "de bibliotheek"}: "${query}"`),
@@ -39,6 +51,8 @@ const TEXTS = {
     unlisted: (address) => `Von dieser Adresse aus können noch keine Fragen gestellt werden. Der Besitzer trägt "${address}" in server.allowedHosts in der Konfiguration von Arviro ein.`,
     hello: (name) => `Stelle eine Frage; ${name} schlägt in der Bibliothek nach.`,
     web: "Auch im Internet suchen", webNote: "Die Fragen dieses Gesprächs gehen auch an einen Suchdienst im Internet.",
+    sources: "Quellen", allSources: "Alle Quellen", kinds: { documents: "Dokumente", book: "Bücher und Enzyklopädien", map: "Karten" },
+    sourcesAll: (name) => `${name} sucht in allen Quellen.`, sourcesSome: (name, count, total) => `${name} sucht in diesem Gespräch nur in ${count === 1 ? "der einen angekreuzten Quelle" : `den ${count} angekreuzten Quellen`} von ${total}.`, sourcesNone: "Kreuze mindestens eine Quelle an.", sourcesButton: (count, total) => (count < total ? `Quellen: ${count} von ${total}` : "Quellen: alle"),
     labels: {
       thinking: "Denkt nach…", thought: "Nachgedacht", working: "Arbeitet…", stopped: "[gestoppt]",
       searched: (source, query) => (source === "web" ? `Im Internet gesucht: "${query}"` : `In ${source || "der Bibliothek"} gesucht: "${query}"`),
@@ -53,6 +67,8 @@ const TEXTS = {
     unlisted: (address) => `Il n'est pas encore possible de poser des questions depuis cette adresse. Le propriétaire ajoute « ${address} » à server.allowedHosts dans la configuration d'Arviro.`,
     hello: (name) => `Posez une question ; ${name} cherche dans la bibliothèque.`,
     web: "Chercher aussi sur Internet", webNote: "Les questions de cette conversation sont aussi envoyées à un service de recherche sur Internet.",
+    sources: "Sources", allSources: "Toutes les sources", kinds: { documents: "Documents", book: "Livres et encyclopédies", map: "Cartes" },
+    sourcesAll: (name) => `${name} cherche dans toutes les sources.`, sourcesSome: (name, count, total) => `Dans cette conversation, ${name} ne cherche que dans ${count === 1 ? "la source cochée" : `les ${count} sources cochées`} sur ${total}.`, sourcesNone: "Cochez au moins une source.", sourcesButton: (count, total) => (count < total ? `Sources : ${count} sur ${total}` : "Sources : toutes"),
     labels: {
       thinking: "Réflexion…", thought: "Réflexion terminée", working: "En cours…", stopped: "[arrêté]",
       searched: (source, query) => (source === "web" ? `Recherche sur Internet : « ${query} »` : `Recherche dans ${source || "la bibliothèque"} : « ${query} »`),
@@ -70,7 +86,9 @@ const stored = (key) => { try { return localStorage.getItem(key); } catch { retu
 const store = (key, value) => { try { localStorage.setItem(key, value); return true; } catch { return false; } };
 
 // `web`: the owner has switched the web on; the switch on the page is then per conversation, and off to start with.
-const state = { token: stored(TOKEN) || "", name: "Arviro", conversations: [], current: null, web: false };
+// `sources`: the sources of the library, as the server names them; the ticks on the page are per conversation, and
+// all of them to start with.
+const state = { token: stored(TOKEN) || "", name: "Arviro", conversations: [], current: null, web: false, sources: [], groups: [] };
 
 function loadConversations() {
   try {
@@ -99,6 +117,10 @@ function remember(history) {
   state.current.updated = Date.now();
   state.current.messages = messages;
   state.current.web = $("#web").checked;
+  // The sources of the conversation, when some are left out.
+  const chosen = chosenSources();
+  if (chosen.length < state.sources.length) state.current.sources = chosen;
+  else delete state.current.sources;
   saveConversations();
 }
 
@@ -109,10 +131,47 @@ function showHello(problem = null) {
   node.classList.toggle("hidden", !problem && $("#messages").children.length > 0);
 }
 
+// What a reader knows a source by: the owner's name for it, with the language of a book, as on the list.
+const readerName = (id) => {
+  const source = id === "web" ? null : state.sources.find((item) => item.id === id);
+  return source?.name ? `${source.name}${source.language ? ` (${source.language})` : ""}` : id;
+};
+const baseLabels = { ...LABELS, ...texts.labels };
+const labels = { ...baseLabels, searched: (source, ...rest) => baseLabels.searched(readerName(source), ...rest), read: (source, ...rest) => baseLabels.read(readerName(source), ...rest) };
+
+/**
+ * An answer with the reader's names where the model wrote the id of a source: the ids are what the tools give it.
+ * Only an id that cannot be an ordinary word (it has an underscore or a digit) and that stands by itself, not as a
+ * piece of a path or of a longer name. One pass per such id.
+ */
+function withReaderNames(text) {
+  let result = text;
+  for (const source of state.sources) {
+    if (!source.name || !/[_0-9]/.test(source.id) || !result.includes(source.id)) continue;
+    const name = readerName(source.id);
+    const pieces = [];
+    let from = 0;
+    for (let at = result.indexOf(source.id); at >= 0; at = result.indexOf(source.id, at + source.id.length)) {
+      const before = result[at - 1] || " ";
+      const after = result[at + source.id.length] || " ";
+      if (PART_OF_A_NAME.test(before) || PART_OF_A_NAME.test(after)) continue;
+      // An id written as code (`id`) is a name like any other on the page.
+      const asCode = before === "`" && after === "`" && at - 1 >= from;
+      pieces.push(result.slice(from, asCode ? at - 1 : at), name);
+      from = at + source.id.length + (asCode ? 1 : 0);
+    }
+    pieces.push(result.slice(from));
+    result = pieces.join("");
+  }
+  return result;
+}
+const PART_OF_A_NAME = /[A-Za-z0-9_\/.:-]/;
+
 const view = createChatView({
   list: $("#messages"),
   quiet: true,
-  labels: texts.labels,
+  labels,
+  shown: withReaderNames,
   onBusy: (busy) => {
     $("#send").classList.toggle("hidden", busy);
     $("#stop").classList.toggle("hidden", !busy);
@@ -137,6 +196,9 @@ async function loadInfo() {
     if (!state.web) setWeb(false);
     $("#name").textContent = state.name;
     document.title = state.name;
+    state.sources = Array.isArray(info.sources) ? info.sources.filter((source) => source && typeof source.id === "string") : [];
+    state.groups = Array.isArray(info.groups) ? info.groups.filter((group) => typeof group === "string") : [];
+    showSources(state.current?.sources);
     showHello(info.ready ? null : info.unlisted ? texts.unlisted(info.unlisted) : info.problem);
   } catch {
     showHello(texts.unreachable);
@@ -149,7 +211,113 @@ function send() {
   if (!text || view.busy) return;
   input.value = "";
   $("#hello").classList.add("hidden");
-  view.send(text, { url: "api/chat", headers, body: (messages) => ({ messages, web: state.web && $("#web").checked }) });
+  // With every source ticked nothing is said about sources: the conversation is not limited.
+  const chosen = chosenSources();
+  const limited = chosen.length < state.sources.length;
+  view.send(text, { url: "api/chat", headers, body: (messages) => ({ messages, web: state.web && $("#web").checked, ...(limited ? { sources: chosen } : {}) }) });
+}
+
+/** The ids of the ticked sources. */
+function chosenSources() {
+  return [...document.querySelectorAll("#sources-list input.sourcebox:checked")].map((box) => box.value);
+}
+
+/** What the ticks mean, in words; the button of a narrow screen, above the question, says how many are ticked. */
+function describeSources() {
+  const chosen = chosenSources().length;
+  const total = state.sources.length;
+  const note = $("#sources-note");
+  note.textContent = chosen === 0 ? texts.sourcesNone : chosen < total ? texts.sourcesSome(state.name, chosen, total) : texts.sourcesAll(state.name);
+  note.classList.toggle("bad", chosen === 0);
+  note.classList.toggle("muted", chosen !== 0);
+  $("#sources-all").checked = chosen === total;
+  $("#sources-all").indeterminate = chosen > 0 && chosen < total;
+  $("#sources-open").textContent = texts.sourcesButton(chosen, total);
+  // Each group says how many of its sources are ticked, and its own tick follows them.
+  for (const group of document.querySelectorAll("#sources-list .sourcegroup")) {
+    const boxes = [...group.querySelectorAll("input.sourcebox")];
+    const ticked = boxes.filter((box) => box.checked).length;
+    const all = group.querySelector("input.groupbox");
+    all.checked = ticked === boxes.length;
+    all.indeterminate = ticked > 0 && ticked < boxes.length;
+    group.querySelector(".count").textContent = ticked === boxes.length ? String(boxes.length) : `${ticked}/${boxes.length}`;
+  }
+  $("#send").disabled = total > 0 && chosen === 0;
+}
+
+/**
+ * A description without a beginning that only names the source again with advice for the assistant in brackets:
+ * "Cooking Q&A (offline, in English; search with English words): questions and answers about ..." begins at "questions".
+ */
+function withoutLead(text) {
+  const open = text.indexOf("(");
+  const close = open < 0 || open > LEAD_NAME_CHARS ? -1 : text.indexOf("):", open);
+  if (close < 0 || close > LEAD_CHARS) return text;
+  const rest = text.slice(close + 2).trim();
+  return rest ? rest[0].toUpperCase() + rest.slice(1) : text;
+}
+
+/** A description as its first sentence and what follows it. */
+function firstSentence(text) {
+  const clean = text.replace(/\s+/g, " ").trim();
+  const ends = [". ", "! ", "? "].map((mark) => clean.indexOf(mark)).filter((at) => at >= 0);
+  const end = ends.length ? Math.min(...ends) + 1 : clean.length;
+  return [clean.slice(0, end), clean.slice(end).trim()];
+}
+
+/** One source of the list: its tick, the name a reader knows it by and a line about it. */
+function sourceRow(wanted, source) {
+  const box = el("input", { type: "checkbox", class: "sourcebox", value: source.id });
+  box.checked = !wanted || wanted.has(source.id);
+  box.addEventListener("change", describeSources);
+  // The owner's name for readers where there is one; the id, which the assistant uses, is then a hint.
+  const shown = source.name || source.id;
+  const name = el("label", { title: source.id }, [box, el("span", { class: "sourcename", text: source.language ? `${shown} (${source.language})` : shown })]);
+  // The owner's line about it is all a reader needs. Without one: the description, which is written for the
+  // assistant and can be long, as its first sentence on one line with the rest behind it.
+  if (source.about) return el("div", { class: "source" }, [name, el("div", { class: "sourcemore about muted", text: source.about })]);
+  const [first, rest] = firstSentence(withoutLead(source.description || ""));
+  if (!first) return el("div", { class: "source" }, [name]);
+  // A short one needs nothing to open.
+  const about = rest || first.length > SHORT_DESCRIPTION
+    ? el("details", { class: "sourcemore muted" }, rest ? [el("summary", { text: first }), el("p", { text: rest })] : [el("summary", { text: first })])
+    : el("div", { class: "sourcemore plain muted", text: first });
+  return el("div", { class: "source" }, [name, about]);
+}
+
+/**
+ * The list of sources in groups (the owner's, or else by kind), with the ticks of a conversation (`chosen`: ids,
+ * or nothing for all). A group has a tick of its own and can be folded.
+ */
+function showSources(chosen = null) {
+  const wanted = Array.isArray(chosen) ? new Set(chosen) : null;
+  // The owner's groups in his order, then what has no group, by kind.
+  const groups = [
+    ...state.groups.map((group) => [group, state.sources.filter((source) => source.group === group)]),
+    ...["documents", "book", "map"].map((kind) => [texts.kinds[kind], state.sources.filter((source) => !state.groups.includes(source.group) && source.kind === kind)]),
+  ].filter(([, items]) => items.length);
+  // A group that was opened or folded stays so; otherwise all are open where there is room for the whole list.
+  const folded = new Map([...document.querySelectorAll("#sources-list .sourcegroup")].map((node) => [node.dataset.group, node.open]));
+  const roomy = matchMedia("(min-width: 1000px)").matches || state.sources.length <= OPEN_LIST;
+  $("#sources-list").replaceChildren(...groups.map(([title, items]) => {
+    const all = el("input", { type: "checkbox", class: "groupbox", "aria-label": title });
+    all.addEventListener("change", () => {
+      for (const box of group.querySelectorAll("input.sourcebox")) box.checked = all.checked;
+      describeSources();
+    });
+    const group = el("details", { class: "sourcegroup" }, [
+      el("summary", {}, [all, el("span", { text: title }), el("span", { class: "count muted" })]),
+      ...items.map(sourceRow.bind(null, wanted)),
+    ]);
+    group.dataset.group = title;
+    group.open = folded.has(title) ? folded.get(title) : roomy;
+    return group;
+  }));
+  // With one source there is nothing to choose.
+  const choice = state.sources.length > 1;
+  $("#sources").classList.toggle("hidden", !choice);
+  $("#sources-open").classList.toggle("hidden", !choice);
+  describeSources();
 }
 
 /** The switch of the conversation on the page, and the line that says what it means. */
@@ -162,6 +330,7 @@ function newChat() {
   view.reset();
   state.current = null;
   setWeb(false);
+  showSources();
   showHello();
   $("#input").focus();
 }
@@ -169,7 +338,7 @@ function newChat() {
 function showList() {
   const day = (time) => new Date(time).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
   const items = state.conversations.map((conversation) => el("li", {}, [
-    el("button", { type: "button", class: "link grow", onclick: () => { state.current = conversation; view.show(conversation.messages); setWeb(conversation.web === true); $("#hello").classList.add("hidden"); $("#list").close(); } }, [
+    el("button", { type: "button", class: "link grow", onclick: () => { state.current = conversation; view.show(conversation.messages); setWeb(conversation.web === true); showSources(conversation.sources); $("#hello").classList.add("hidden"); $("#list").close(); } }, [
       el("span", { text: conversation.title || "…" }), el("span", { class: "muted", text: ` ${day(conversation.updated)}` }),
     ]),
     el("button", { type: "button", class: "secondary small", text: texts.remove, onclick: () => {
@@ -196,6 +365,16 @@ function init() {
   $("#stop").addEventListener("click", () => view.stop());
   $("#new").addEventListener("click", newChat);
   $("#web").addEventListener("change", () => setWeb($("#web").checked));
+  $("#sources-all").addEventListener("change", () => {
+    for (const box of document.querySelectorAll("#sources-list input.sourcebox")) box.checked = $("#sources-all").checked;
+    describeSources();
+  });
+  // On a narrow screen the sources are a panel over the chat.
+  $("#sources-open").addEventListener("click", () => {
+    document.body.classList.add("sources-open");
+    $("#sources").scrollTop = 0;
+  });
+  $("#sources-close").addEventListener("click", () => document.body.classList.remove("sources-open"));
   $("#list-open").addEventListener("click", showList);
   $("#list-close").addEventListener("click", () => $("#list").close());
   $("#token-form").addEventListener("submit", (event) => {

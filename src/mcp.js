@@ -28,10 +28,13 @@ const blank = (schema) => z.preprocess((value) => (value === null || value === "
  * @param {{ source: string, path: string }[]} [options.exclude]  documents a search leaves out (see arviro.search)
  * @param {boolean} [options.web]  the web is a source too, when the owner has switched it on (web.search). Only the
  *   chat of Arviro's own pages asks for it, for a conversation whose reader switched it on; /mcp never does.
+ * @param {string[]|null} [options.only]  ids of the sources of the scope to offer, when the reader chose some
  * @param {(message: string) => void} [options.log]
  */
-export function createMcpServer(arviro, { scope = "all", guard, sessionKey = scope, version = "0.0.0", log = () => {}, exclude = [], web = false }) {
-  const sources = arviro.sources(scope, { web });
+export function createMcpServer(arviro, { scope = "all", guard, sessionKey = scope, version = "0.0.0", log = () => {}, exclude = [], web = false, only = null }) {
+  // `only`: the sources of the scope that the reader of the chat page chose for a conversation. The tools then
+  // name and take these alone (and the web, which has its own switch).
+  const sources = arviro.sources(scope, { web }).filter((source) => !only || source.type === "web" || only.includes(source.id));
   if (!sources.length) throw new Error("No sources are configured for this scope.");
   const allIds = sources.map((source) => source.id);
   const readableIds = sources.filter((source) => source.type !== "maps").map((source) => source.id);

@@ -149,6 +149,9 @@ export function startHttpServer(arviro, { guard, version, log = () => {}, admin:
    * The path decides the scope, as for MCP, and the scope's token is asked for the API when one is set.
    * The page sends what the user and the assistant wrote; the model is the server's own.
    */
+  /** The ids of the sources a reader chose on the chat page, or null for all: a bounded list of short strings. */
+  const chosenSources = (body) => (Array.isArray(body?.sources) ? body.sources.slice(0, 500).filter((id) => typeof id === "string" && id.length <= 200) : null);
+
   async function handleChatPage(req, res, scope, rest) {
     if (!rest.startsWith("api/")) {
       if (req.method !== "GET") return rpcError(res, 405, "Method not allowed.", { allow: "GET" });
@@ -177,7 +180,8 @@ export function startHttpServer(arviro, { guard, version, log = () => {}, admin:
     try {
       const chosen = current.config.chat.model || (await chat.models().catch(() => []))[0];
       // `web`: the reader switched the web on for this conversation; it counts when the owner has switched it on too.
-      const events = chat.run({ messages: conversationFrom(body), model: chosen, signal: controller.signal, sessionKey: `page:${scope}:${Date.now()}:${Math.random()}`, scope, answersOnly: true, web: body?.web === true });
+      // `sources`: the sources the reader chose for this conversation, by their ids; those outside the scope do not count.
+      const events = chat.run({ messages: conversationFrom(body), model: chosen, signal: controller.signal, sessionKey: `page:${scope}:${Date.now()}:${Math.random()}`, scope, answersOnly: true, web: body?.web === true, sources: chosenSources(body) });
       for await (const event of events) {
         if (!started) { res.writeHead(200, { "content-type": "application/x-ndjson; charset=utf-8", "cache-control": "no-store", "x-accel-buffering": "no" }); started = true; }
         res.write(`${JSON.stringify(event)}\n`);

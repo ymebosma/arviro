@@ -71,6 +71,20 @@ export function setDocumentSource(raw, { id, path: folder, description, private:
   return raw;
 }
 
+/** The name, the line and the group the chat page shows its readers for a source (chat.sourceNames); all empty takes them away. */
+export function setSourceName(raw, { id, name, about, group }) {
+  if (!SOURCE_ID.test(String(id || ""))) throw new ConfigError("That is not the id of a source.");
+  const clean = (value) => String(value ?? "").split(/\s+/).filter(Boolean).join(" ");
+  const chat = asObject(raw, "chat");
+  const names = asObject(chat, "sourceNames");
+  const entry = { ...(clean(name) ? { name: clean(name) } : {}), ...(clean(about) ? { about: clean(about) } : {}), ...(clean(group) ? { group: clean(group) } : {}) };
+  if (Object.keys(entry).length) names[id] = entry;
+  else delete names[id];
+  if (!Object.keys(names).length) delete chat.sourceNames;
+  if (!Object.keys(chat).length) delete raw.chat;
+  return raw;
+}
+
 export function removeDocumentSource(raw, id) {
   const sources = asObject(raw, "sources");
   if (!sources[id]) throw new ConfigError(`There is no source "${id}".`);

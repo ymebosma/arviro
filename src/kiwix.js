@@ -39,6 +39,46 @@ export function parseSearchXml(xml) {
 }
 
 /** Readable lines of an article page. */
+// A page that only leads on to another one is followed this many times, and looked for in this much of the page.
+const MAX_REDIRECTS = 3;
+const REFRESH_HEAD = 8192;
+
+/**
+ * Where a page leads on to, when it is a redirect written as a page: `<meta http-equiv="refresh" content="0;URL='./Other#Section'">`.
+ * A book made from a wiki holds its redirects that way, and kiwix-serve answers them as ordinary pages.
+ * Returns the target as written, or null. Plain searches in the head of the page, so linear.
+ */
+export function refreshTarget(html) {
+  const head = String(html).slice(0, REFRESH_HEAD);
+  const lowered = head.toLowerCase();
+  let from = 0;
+  for (;;) {
+    const meta = lowered.indexOf("<meta", from);
+    if (meta < 0) return null;
+    const close = lowered.indexOf(">", meta);
+    if (close < 0) return null;
+    from = close + 1;
+    const tag = lowered.slice(meta, close);
+    const equiv = tag.indexOf("http-equiv");
+    if (equiv < 0 || !tag.slice(equiv, equiv + 24).includes("refresh")) continue;
+    const content = tag.indexOf("content");
+    const equals = content < 0 ? -1 : tag.indexOf("=", content);
+    if (equals < 0) continue;
+    let start = equals + 1;
+    while (tag[start] === " ") start += 1;
+    const quote = tag[start] === "\"" || tag[start] === "'" ? tag[start] : null;
+    if (quote) start += 1;
+    let end = quote ? tag.indexOf(quote, start) : tag.indexOf(" ", start);
+    if (end < 0) end = tag.length;
+    const at = tag.indexOf("url=", start);
+    if (at < 0 || at >= end) continue;
+    // The target as it is written, without the quotation marks around it.
+    let target = head.slice(meta + at + 4, meta + end).trim();
+    if (target.length >= 2 && (target[0] === "'" || target[0] === "\"") && target.at(-1) === target[0]) target = target.slice(1, -1);
+    return target.trim() || null;
+  }
+}
+
 export function articleLines(html) {
   return htmlToText(elementText(html, "body") ?? html)
     .split("\n").map((line) => line.replace(/\s+/g, " ").trim()).filter(Boolean);
@@ -218,20 +258,64 @@ export function createKiwix({ kiwix, binary, log = () => {}, fetchImpl = fetch, 
     if (url.origin !== origin || !allowed) throw new UserInputError(refusal);
 
     await ensure();
-    const response = await fetchImpl(url, { signal: AbortSignal.timeout(30_000) });
-    if (response.status === 404) throw new UserInputError(`This article does not exist. Use a link returned by ${TOOL_SEARCH}.`);
-    if (!response.ok) throw new ServiceError("The article could not be read.");
-    // A book can hold other files than articles (PDF files behind a list, pictures). Their bytes are not text.
-    const type = (response.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
-    if (type && !type.startsWith("text/") && type !== "application/xhtml+xml") {
-      await response.body?.cancel().catch(() => {});
-      throw new UserInputError(`This is ${type === "application/pdf" ? "a PDF file" : "a file"} inside the book, not an article, and cannot be read here. Use another result of ${TOOL_SEARCH}.`);
+    // A redirect written as a page is followed inside the books of this source, a few times at most; where it
+    // leads outside them, or in a circle, the page is shown as it is.
+    const inBooks = (candidate) => {
+      let pathname;
+      try { pathname = decodeURIComponent(candidate.pathname); } catch { return false; }
+      if (candidate.origin !== origin || pathname.split(/[\\/]/).some((segment) => segment === "." || segment === "..")) return false;
+      return source.books.some((book) => {
+        const prefix = `${kiwix.urlRoot}/content/${book.name}/`;
+        return pathname.startsWith(prefix) && pathname.length > prefix.length;
+      });
+    };
+    /** The text of a page; with `quiet` null where the page cannot be read, for a target that leads nowhere. */
+    const fetchPage = async (target, quiet) => {
+      const response = await fetchImpl(target, { signal: AbortSignal.timeout(30_000) });
+      const type = (response.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
+      // A book can hold other files than articles (PDF files behind a list, pictures). Their bytes are not text.
+      const isFile = Boolean(type) && !type.startsWith("text/") && type !== "application/xhtml+xml";
+      if (!response.ok || isFile) {
+        await response.body?.cancel().catch(() => {});
+        if (quiet) return null;
+        if (response.status === 404) throw new UserInputError(`This article does not exist. Use a link returned by ${TOOL_SEARCH}.`);
+        if (!response.ok) throw new ServiceError("The article could not be read.");
+        throw new UserInputError(`This is ${type === "application/pdf" ? "a PDF file" : "a file"} inside the book, not an article, and cannot be read here. Use another result of ${TOOL_SEARCH}.`);
+      }
+      return response.text();
+    };
+    const visited = new Set([url.pathname]);
+    let html = await fetchPage(url, false);
+    let section = null;
+    let followed = false;
+    for (let hops = 0; hops < MAX_REDIRECTS; hops += 1) {
+      const target = refreshTarget(html);
+      if (!target) break;
+      let next;
+      try { next = new URL(target, url); } catch { break; }
+      if (!inBooks(next) || visited.has(next.pathname)) break;
+      visited.add(next.pathname);
+      // The section the redirect points to ("#Sourdough_Breads"), to start reading there.
+      let named = null;
+      try { named = next.hash.length > 1 ? decodeURIComponent(next.hash.slice(1)).replaceAll("_", " ").trim() : null; } catch {}
+      next.hash = "";
+      const further = await fetchPage(next, true);
+      if (further == null) break;
+      html = further;
+      section = named;
+      followed = true;
+      url = next;
+      decodedPath = decodeURIComponent(url.pathname);
     }
-    const html = await response.text();
     const title = stripTags(elementText(html, "title") || "") || decodedPath.split("/").at(-1);
     const lines = articleLines(html);
-    const part = numberedLines(lines, offset, limit, maxChars);
-    const output = [`source: ${source.id}`, `path: ${link}`, `title: ${title}`];
+    // A first read of a redirect to a section starts at the heading of that section, when the page has it.
+    const wanted = followed && section && offset === 1 ? normalizeComparable(section) : null;
+    const heading = wanted ? lines.findIndex((line) => line.length <= section.length + 20 && normalizeComparable(line) === wanted) : -1;
+    const part = numberedLines(lines, heading > 0 ? heading + 1 : offset, limit, maxChars);
+    // The page that is shown is the one to cite and to read on in.
+    const output = [`source: ${source.id}`, `path: ${followed ? url.pathname : link}`, `title: ${title}`];
+    if (followed) output.push(`note: the link leads on to this page${heading > 0 ? `, section "${lines[heading]}"` : ""}; read on with this path`);
     if (!part.rows.length) output.push(`No lines at offset ${offset}; the article has ${lines.length} lines.`);
     else output.push(`lines: ${part.first}-${part.last} of ${lines.length}`, ...part.rows);
     if (part.rows.length && part.next) output.push(`more: continue with offset ${part.next}`);

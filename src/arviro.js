@@ -265,6 +265,8 @@ export function createArviro(config, { embedder = createEmbedder(config.embeddin
         type: source.type,
         private: source.private,
         description: source.description,
+        // The name and the line the chat page shows its readers (chat.sourceNames).
+        ...(config.chat.sourceNames[source.id] ? { reader: config.chat.sourceNames[source.id] } : {}),
         ...(source.type === "documents" ? { path: source.root, exists: fs.existsSync(source.root) } : {}),
         ...(source.type === "kiwix" ? { books: source.books.map((book) => book.name) } : {}),
         ...(source.type === "maps" ? { regions: Object.keys(source.regions) } : {}),
