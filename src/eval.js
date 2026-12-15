@@ -255,12 +255,26 @@ export function factsIn(answer, facts) {
   return facts.filter((fact) => fact.some((wording) => text.includes(normalizeComparable(wording))));
 }
 
-/** Whether an answer ends with a question to the user ("Is de buurvrouw iemand uit de wiki?"). */
+// After a question to the user, one more sentence of at most this many characters can follow.
+const AFTER_QUESTION = 200;
+
+/**
+ * Whether an answer ends with a question to the user ("Is de buurvrouw iemand uit de wiki?"), also when its last
+ * paragraph opens with that question and adds one sentence ("Shall I search the cooking source? It often has this.").
+ */
 export function asksBack(answer) {
   const text = String(answer || "").trim();
   let end = text.length;
   while (end > 0 && "\"'”’»)*_ ".includes(text[end - 1])) end -= 1;
-  return end > 0 && text[end - 1] === "?";
+  if (end > 0 && text[end - 1] === "?") return true;
+  const paragraph = text.slice(text.lastIndexOf("\n\n") + 1).trim();
+  const mark = paragraph.indexOf("?");
+  if (mark < 0) return false;
+  // The question is the first sentence of the paragraph, and one sentence follows it.
+  const before = paragraph.slice(0, mark);
+  const after = paragraph.slice(mark + 1).trim();
+  const sentenceEnd = (part) => part.includes(". ") || part.includes("! ") || part.includes("? ") || part.includes("\n");
+  return !sentenceEnd(before) && after.length <= AFTER_QUESTION && !sentenceEnd(after) && !after.includes("?");
 }
 
 // An answer this short that ends with a question is the question, not an answer with an offer at the end.

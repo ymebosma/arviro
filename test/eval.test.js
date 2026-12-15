@@ -72,6 +72,14 @@ test("facts are found whatever the case and accents; not-found answers are recog
   assert.equal(asksBack('Bedoel je de stad of de kaas?"'), true);
   assert.equal(asksBack("Kook het water. Wil je meer weten? Lees dan verder."), false);
   assert.equal(asksBack(""), false);
+  // A question to the user with one more sentence behind it, as measured on the owner's library: the model asks
+  // leave to search another source and says why.
+  const leave = "Ik heb in de offline naslagbibliotheek gezocht, maar daar staat geen handleiding over het maken van een zuurdesemstarter.\n\nWil je dat ik in de Engelstalige kook-vraag-en-antwoordendatabase (Cooking Q&A) zoek? Daar staan vaak praktische instructies voor zuurdesem (sourdough starter).";
+  assert.equal(asksBack(leave), true);
+  assert.equal(askedInstead(leave, { expect: "answer", facts: [["flour"], ["water"]] }, 0), true);
+  assert.equal(asksBack("Het staat er niet in.\n\nWil je dat ik verder zoek? Dat kan in de kookbron. Of in Wikibooks."), false, "two sentences after the question");
+  assert.equal(asksBack("Kook het water tien minuten.\n\nDat is genoeg. Wil je meer weten? Lees dan de gids."), false, "the question does not open the paragraph");
+  assert.equal(asksBack(`Wil je dat ik verder zoek? ${"Daar staat veel over dit onderwerp en nog meer ".repeat(6)}`), false, "what follows is longer than a sentence");
   // Asked back instead of answering, or an answer with an offer at the end (the sourdough question on the Mac).
   const withFacts = { expect: "answer", facts: [["flour"], ["water"], ["salt"]] };
   const offer = "Mix flour, water and salt, and let it rise overnight. Wil je ook weten hoe je de starter bewaart?";
