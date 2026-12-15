@@ -28,6 +28,8 @@ const PROSE_VERBS = new Set([
   "zijn", "waren", "heeft", "hebben", "staat", "staan", "bevat", "bevatten", "bevestigt", "noemt", "beschrijft", "geeft", "toont", "ontbreekt", "ontbreken",
   "ist", "sind", "hat", "haben", "steht", "stehen", "enthalt",
 ]);
+// An item that names a web page by its site has at most this many words of content.
+const SITE_ITEM_WORDS = 4;
 const PROSE_VERB_WORDS = 5;
 const PROSE_VERB_WITHIN = 8;
 // What a read or a search result showed holds the title the document prints (on its first page, in a page
@@ -198,6 +200,8 @@ const GENERIC_WORDS = new Set([
   "duits", "duitse", "duitstalig", "german", "deutsch", "deutsche", "frans", "franse", "french", "francais", "francaise",
   "offline", "lokaal", "lokale", "local", "category", "categorie", "region", "regio", "kiwix",
   "library", "bibliotheek", "bibliothek", "bibliotheque",
+  // A source that was named before: "the guide above".
+  "above", "hierboven", "bovenstaand", "bovenstaande", "oben", "obige", "obigen",
 ]);
 
 /**
@@ -227,6 +231,15 @@ function nameParts(word) {
 /** The words of a title or file name that say what it is: lowercase, without accents, punctuation and stopwords. */
 function contentWords(text) {
   return new Set(normalizeComparable(text).split(" ").filter((word) => word && !STOPWORDS.has(word) && !POINTER_WORDS.has(word) && !GENERIC_WORDS.has(word)).flatMap(nameParts));
+}
+
+/** What a web page's site is called: the words of its host without "www" and the ending ("shop.example.org": shop, example). */
+function siteName(link) {
+  const text = String(link || "");
+  if (!text.startsWith("http://") && !text.startsWith("https://")) return new Set();
+  const host = text.split("/", 3)[2] || "";
+  const labels = host.split(":")[0].split(".").filter((label) => label && label !== "www");
+  return contentWords(labels.slice(0, Math.max(1, labels.length - 1)).join(" "));
 }
 
 /** The parts of a text between quotation marks or emphasis ("Gouda", “Making bread”, 'Water', *Bread*). One pass, so linear. */
@@ -367,6 +380,8 @@ export function checkCitations(answer, ledger, { sources = [] } = {}) {
     const folders = segments.slice(0, -1).map((segment) => contentWords(segment)).filter((names) => names.size >= 2);
     return [contentWords(item.title || ""), contentWords(segments.at(-1).replace(/\.[a-z0-9]{1,5}$/i, "")), ...folders];
   }).filter((names) => names.size);
+  // A web page is also named by its site: "the Example Shop guide".
+  const sites = known.map((item) => siteName(item.path)).filter((names) => names.size);
   const sourceIds = new Set([...ledger.sources, ...known.map((item) => item.source)].map((id) => id.toLowerCase()));
   // What a searched source is called: its id and the words of its description.
   const described = sources.filter((source) => sourceIds.has(String(source.id).toLowerCase()));
@@ -464,7 +479,18 @@ export function checkCitations(answer, ledger, { sources = [] } = {}) {
   };
   const clean = (value) => strip(strip(value, "*_ \t(", { end: false }), "*_. \t", { start: false });
   /** What an item of the sources block is: "named" (a source the tools showed), "remark" (no source at all) or "unknown". */
-  const judge = (item) => {
+  const judge = (given) => {
+    // A question to the reader that closes the line ("... Shall I look that recipe up too?") is not a source:
+    // what stands before it is judged, and a question alone is a remark. One walk back, so linear.
+    let end = given.length;
+    while (end > 0 && given[end - 1] === "?") {
+      let at = end - 2;
+      while (at > 0 && !(given[at] === " " && ".!?".includes(given[at - 1]))) at -= 1;
+      end = Math.max(at, 0);
+    }
+    if (!end) return "remark";
+    const item = end < given.length ? clean(given.slice(0, end)) : given;
+    if (!item) return "remark";
     if (NONE_ITEM.test(item)) return "remark";
     // A label that introduces something ("Recommendation per person per day:") names no source.
     if (item.endsWith(":")) return "remark";
@@ -498,6 +524,8 @@ export function checkCitations(answer, ledger, { sources = [] } = {}) {
       || (ledger.read.size > 0 && (isPointer(item) || pointerWithQuote(item) || heads(item).some(isSectionPointer)))
       // Pages or lines that a read did show: the document, under another name (a translated title).
       || (numbers.length > 0 && numbers.every((pointer) => ledger.showed(pointer.number, pointer.kind)))
+      // The site of a web page that was read or found, with a word or two about it: "Example-shop guide".
+      || (itemWords.size <= SITE_ITEM_WORDS && sites.some((names) => [...names].every((word) => itemWords.has(word))))
       // A map source: there is no document, the model says what it searched for.
       || words.some((word) => mapWords.has(word))
       // Only the source itself, by its id or its description: "Dutch Wikipedia", "library (offline)".
