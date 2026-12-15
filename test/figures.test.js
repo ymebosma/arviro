@@ -41,6 +41,10 @@ test("a page or line number in a citation is a place, not a figure", () => {
     "Zie PDF pagina 496.", "Zie (pagina 44).", "Zie *pagina 44*.", "Zie p.44 en p.45.", "Zie blz.44."]) assert.deepEqual(figuresWithoutSource(cited, none), [], cited);
   // A word that ends like a word for a line is no pointer.
   assert.deepEqual(figuresWithoutSource("The deadline 45 days away; vuistregel 50 %.", none), ["45 days", "50 %"]);
+  // Nor is a page of a website, or a letter after a hyphen without the full stop of an abbreviation.
+  assert.deepEqual(figuresWithoutSource("De homepage 2026 is nieuw. De Webseite 12 Euro.", none), ["2026 is", "12 Euro"]);
+  assert.deepEqual(figuresWithoutSource("Type-p 230 V. De e-p 45 liter. Koop een 4-pg 16 mm wartel.", none), ["230 V", "45 liter", "16 mm"]);
+  assert.deepEqual(figuresWithoutSource("De warmtepomp 12 kW is genoeg. Open de app 45 keer. Een T-stop 28 mm.", none), ["12 kW", "45 keer", "28 mm"]);
 });
 
 test("a figure beside a page number stays a figure", () => {

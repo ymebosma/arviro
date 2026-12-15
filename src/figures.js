@@ -26,6 +26,10 @@ const POINTER_WORD_CHARS = 12;
 // this many letters. The words for a line do not: "deadline 45 days", "vuistregel 50 %".
 const PAGE_ENDINGS = ["pagina", "paginas", "page", "pages", "seite", "seiten", "bladzijde", "bladzijden"];
 const COMPOUND_CHARS = 30;
+// A page of a website is no place in a document: "de homepage 2026".
+const WEB_PAGES = new Set(["homepage", "homepages", "webpage", "webpages", "webseite", "webseiten", "webpagina", "webpaginas", "homepagina", "startpagina", "startseite", "landingpage"]);
+// After a hyphen an abbreviation points to a page only with its full stop: "PDF-p. 244", not "type-p 230 V".
+const ABBREVIATIONS = new Set(["p", "pp", "pg", "s"]);
 
 const isDigit = (char) => char >= "0" && char <= "9";
 const isLetter = (char) => Boolean(char) && char.toLowerCase() !== char.toUpperCase();
@@ -142,7 +146,8 @@ export function figuresWithoutSource(answer, known) {
         const word = cursor - wordAt <= COMPOUND_CHARS ? text.slice(wordAt, cursor).toLowerCase() : "";
         if (!own) {
           // The end of a word changes nothing: "pagina's 12".
-        } else if ((POINTER_WORDS.has(word) && (word !== "s" || char === ".")) || PAGE_ENDINGS.some((ending) => word.length > ending.length && word.endsWith(ending))) {
+        } else if ((POINTER_WORDS.has(word) && (char === "." || !(word === "s" || (before === "-" && ABBREVIATIONS.has(word)))))
+          || (!WEB_PAGES.has(word) && PAGE_ENDINGS.some((ending) => word.length > ending.length && word.endsWith(ending)))) {
           pointer = true;
           pointed = 0;
         } else if (POINTER_JOINERS.has(word)) gapJoiner = true;
