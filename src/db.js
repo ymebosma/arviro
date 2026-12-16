@@ -6,6 +6,9 @@ import { DatabaseSync } from "node:sqlite";
 export const INDEX_VERSION = 2;
 // Part of every document signature; change it to force re-embedding of all documents.
 export const EMBEDDING_PROFILE = "multilingual-v1";
+// What the full-text rows hold of a passage (searchableText in src/text.js). When it changes, the next build writes
+// those rows again from the passages that are stored; nothing is embedded anew.
+export const FULLTEXT_PROFILE = "units-v1";
 
 const SCHEMA = `
   CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);

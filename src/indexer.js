@@ -3,11 +3,11 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { pdfOfTextCopy, textCopyOf } from "./copies.js";
-import { EMBEDDING_PROFILE, INDEX_VERSION, openIndexForWrite, readMeta, setMeta } from "./db.js";
+import { EMBEDDING_PROFILE, FULLTEXT_PROFILE, INDEX_VERSION, openIndexForWrite, readMeta, setMeta } from "./db.js";
 import { PREFIX, vectorToBlob } from "./embeddings.js";
 import { indexOsmRegion, removeStaleRegions } from "./osm.js";
 import { pdfToText } from "./reader.js";
-import { chunksFromLines, chunksFromPages, htmlToText, squeezeSpaces, titleFromText } from "./text.js";
+import { chunksFromLines, chunksFromPages, DEFAULT_PASSAGE_CHARS, htmlToText, searchableText, squeezeSpaces, titleFromText } from "./text.js";
 
 const TEXT_EXTENSIONS = new Set([".md", ".txt", ".html", ".csv", ".tsv", ".json"]);
 const MAX_TEXT_BYTES = 8 * 1024 * 1024;
@@ -102,9 +102,20 @@ async function documentText(item, config) {
 }
 
 /** Passages of a document. Only a document cited as a PDF has pages; elsewhere a form feed is just a character. */
-function chunksOf(item, text) {
-  const chunks = item.kind === "pdf" ? chunksFromPages(text) : chunksFromLines(text.replace(/\f/g, " "));
+function chunksOf(item, text, maxChars) {
+  const chunks = item.kind === "pdf" ? chunksFromPages(text, maxChars) : chunksFromLines(text.replace(/\f/g, " "), maxChars);
   return chunks.slice(0, MAX_CHUNKS_PER_DOCUMENT);
+}
+
+/** The full-text rows of every passage, written again from the passages as they are stored. */
+function rewriteFullText(db) {
+  inTransaction(db, () => {
+    db.exec("DELETE FROM chunks_fts");
+    const insert = db.prepare("INSERT INTO chunks_fts(rowid,content,title,source_path) VALUES(?,?,?,?)");
+    for (const row of db.prepare("SELECT c.id, c.content, s.title, s.corpus, s.path FROM chunks c JOIN sources s ON s.id=c.source_id").iterate()) {
+      insert.run(row.id, searchableText(row.content), row.title, `${row.corpus}/${row.path}`);
+    }
+  });
 }
 
 function deleteSource(db, id) {
@@ -125,6 +136,7 @@ function inTransaction(db, work) {
 }
 
 async function indexDocuments(db, config, embedder, log, only = null) {
+  const { passageChars } = config.search;
   const { items, incomplete } = listDocuments(config, log, only);
   // With `only`, the documents of the other sources are not looked at, so they are not taken for removed either.
   const rows = only
@@ -144,14 +156,15 @@ async function indexDocuments(db, config, embedder, log, only = null) {
     const prior = existing.get(key);
     // A file that cannot be read or converted is skipped; an earlier indexed version stays in the index.
     try {
-      const signature = `${EMBEDDING_PROFILE}:${sha256File(item.file)}`;
+      // The size of the passages is part of what a document was indexed as: another size cuts and embeds it anew.
+      const signature = `${EMBEDDING_PROFILE}${passageChars === DEFAULT_PASSAGE_CHARS ? "" : `/p${passageChars}`}:${sha256File(item.file)}`;
       if (prior?.signature === signature) {
         if (prior.content_path !== item.content || prior.kind !== item.kind) relocate.run(item.content, item.kind, prior.id);
         unchanged += 1;
         continue;
       }
       const text = await documentText(item, config);
-      pending.push({ item, key, signature, title: titleFromText(item.relative, text), chunks: chunksOf(item, text) });
+      pending.push({ item, key, signature, title: titleFromText(item.relative, text), chunks: chunksOf(item, text, passageChars) });
     } catch (error) {
       log(`skipped ${key}: ${String(error.cause?.stderr || error.message).trim().split("\n")[0]}`);
       skipped += 1;
@@ -202,7 +215,7 @@ async function indexDocuments(db, config, embedder, log, only = null) {
           const chunk = chunks[ordinal];
           const blob = embeddings[ordinal] ? vectorToBlob(embeddings[ordinal]) : Buffer.alloc(0);
           const inserted = insertChunk.run(source.lastInsertRowid, ordinal, chunk.page ?? null, chunk.lineStart ?? null, chunk.lineEnd ?? null, chunk.content, blob);
-          insertFts.run(inserted.lastInsertRowid, chunk.content, title, `${item.corpus}/${item.relative}`);
+          insertFts.run(inserted.lastInsertRowid, searchableText(chunk.content), title, `${item.corpus}/${item.relative}`);
         }
       });
       indexed += 1;
@@ -258,6 +271,13 @@ export async function buildIndex(config, embedder, { log = () => {}, full = fals
       log(`${reason}: rebuilding everything`);
       db.exec("DELETE FROM chunks_fts; DELETE FROM chunks; DELETE FROM sources; DELETE FROM osm_fts; DELETE FROM osm_objects; DELETE FROM osm_sources;");
     }
+    // The full-text rows of an index that was built with another idea of what they hold are written again from the
+    // passages that are stored: a matter of seconds, and nothing is embedded anew.
+    if (!reason && meta.version && meta.fulltext !== FULLTEXT_PROFILE) {
+      log("the full-text index holds more of each passage now: writing it again");
+      rewriteFullText(db);
+    }
+    setMeta(db, "fulltext", FULLTEXT_PROFILE);
     setMeta(db, "version", INDEX_VERSION);
     setMeta(db, "model", embedder.model);
     setMeta(db, "dimensions", dimensions);

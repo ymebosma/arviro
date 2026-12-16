@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   chunksFromLines, chunksFromPages, decodeEntities, elementText, extractEntityLookup, ftsQuery, htmlToText, levenshtein,
-  guessLanguage, normalizePathPrefix, numberedLines, properNamePhrases, properNames, squeezeSpaces, stripTags, titleFromText, tokensFor, UserInputError,
+  guessLanguage, normalizePathPrefix, numberedLines, properNamePhrases, properNames, searchableText, squeezeSpaces, stripTags, titleFromText, tokensFor, UserInputError,
 } from "../src/text.js";
 import { addNumbers, figuresWithoutSource } from "../src/figures.js";
 
@@ -58,6 +58,18 @@ test("htmlToText drops script and style blocks, also unclosed ones, but not simi
 
 test("decodeEntities leaves impossible character codes alone", () => {
   assert.equal(decodeEntities("&#65;&#x42;&#99999999;&#xD800;"), "AB&#99999999;&#xD800;");
+});
+
+test("searchableText adds the unit of a value written as one word; tokensFor gives its number and unit", () => {
+  assert.equal(searchableText("Capacity 2000mAh at 3.7V; 12V, 1.5kg and 250ml. E10 fuel, 5W30 oil, an A4 sheet, model X200mAh."), "Capacity 2000mAh at 3.7V; 12V, 1.5kg and 250ml. E10 fuel, 5W30 oil, an A4 sheet, model X200mAh.\nmah kg ml".replace("mah", "mAh"));
+  assert.equal(searchableText("No values here, only 2000 mAh written apart."), "No values here, only 2000 mAh written apart.");
+  assert.equal(searchableText("2000mAh 2000mAh 500mAh"), "2000mAh 2000mAh 500mAh\nmAh");
+  assert.equal(searchableText(""), "");
+  assert.deepEqual(tokensFor("accu 2000mAh"), ["accu", "2000mah", "2000", "mah"]);
+  assert.deepEqual(tokensFor("12V lamp E10 5W30"), ["12v", "12", "lamp", "e10", "5w30"]);
+  fast("one very long number", () => searchableText("1".repeat(300_000)));
+  fast("very many values", () => searchableText("2000mAh 12ab ".repeat(100_000)));
+  fast("a long word of digits and letters", () => searchableText(`1${"a1".repeat(150_000)}`));
 });
 
 test("hostile documents are processed in linear time", () => {

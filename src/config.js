@@ -2,6 +2,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { DEFAULT_PASSAGE_CHARS } from "./text.js";
 
 export const DEFAULT_CONFIG_PATH = path.join(os.homedir(), ".config", "arviro", "config.json");
 const SOURCE_ID = /^[a-z][a-z0-9_-]{0,30}$/;
@@ -108,6 +109,13 @@ function webSetting(value, sources, dataDir) {
   // The model names the web by this id, next to the ids of the sources.
   if (Object.hasOwn(sources, "web")) throw new ConfigError('With web.search on, "web" is the name of the web as a source; give the source "web" under "sources" another id.');
   return web;
+}
+
+/** search.passageChars: the size of a passage, a whole number of characters within sensible bounds. */
+function passageCharsSetting(value) {
+  if (value == null) return DEFAULT_PASSAGE_CHARS;
+  if (!Number.isInteger(value) || value < 300 || value > 4000) throw new ConfigError("search.passageChars must be a whole number from 300 to 4000.");
+  return value;
 }
 
 // A name and a line for the readers of the chat page: short, so that a list of sources stays a list.
@@ -581,6 +589,8 @@ export function normalizeConfig(raw, { configPath = null } = {}) {
     search: {
       minSemanticScore: Number(searchInput.minSemanticScore ?? 0.76),
       queryExpansions: expansions,
+      // How large a passage of a document is, in characters. Another size cuts and embeds every document anew.
+      passageChars: passageCharsSetting(searchInput.passageChars),
     },
     read: {
       maxChars: Number(asObject(input.read, "read").maxChars ?? 12_000),

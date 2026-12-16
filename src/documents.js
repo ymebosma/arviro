@@ -1,5 +1,5 @@
 // Hybrid search over indexed documents: SQLite full-text (BM25) fused with embedding similarity.
-import { asciiLower, ftsQuery, normalizeComparable, tokensFor } from "./text.js";
+import { asciiLower, ftsQuery, ftsQueryOf, normalizeComparable, tokensFor } from "./text.js";
 
 const LEXICAL_CANDIDATES = 80;
 const SEMANTIC_CANDIDATES = 120;
@@ -19,6 +19,11 @@ const RARE_WORDS = 2;
 const OTHER_PLACES_DOCUMENTS = 3;
 const OTHER_PLACE_CHARS = 160;
 const OTHER_PLACE_LEAD = 40;
+// Inside one document a query word that most of its passages hold tells no pages apart: the name of the device in
+// the header of every page. Such a word is left out of the search by words, in a document of at least so many
+// passages and when another word is left.
+const COMMON_SHARE = 0.5;
+const COMMON_MIN_PASSAGES = 8;
 
 /** A short piece of `content` around the first of `terms` in it, cut at spaces; linear in the content. */
 function excerptAround(content, terms) {
@@ -186,17 +191,36 @@ export function createDocumentSearch(db) {
     try {
       const store = vectors();
       const embeddingMismatch = Boolean(queryVector) && store.count > 0 && store.dimensions !== queryVector.length;
-      const match = ftsQuery(query);
       const byMeaning = Boolean(queryVector) && !embeddingMismatch;
+      const matching = (where) => `FROM chunks_fts JOIN chunks c ON c.id=chunks_fts.rowid JOIN sources s ON s.id=c.source_id WHERE chunks_fts MATCH ?${where.length ? ` AND ${where.join(" AND ")}` : ""}`;
+
+      /**
+       * The search by words inside one document: the query without the words that most of the document's passages
+       * hold. `where` and `values` are filters that leave that one document.
+       */
+      const matchInside = (where, values) => {
+        const passages = Number(db.prepare(`SELECT count(*) AS n FROM chunks c JOIN sources s ON s.id=c.source_id${where.length ? ` WHERE ${where.join(" AND ")}` : ""}`).get(...values).n);
+        if (passages < COMMON_MIN_PASSAGES) return ftsQueryOf(queryTerms);
+        const most = Math.floor(passages * COMMON_SHARE);
+        const held = db.prepare(`SELECT count(*) AS n FROM (SELECT 1 ${matching(where)} LIMIT ?)`);
+        const counts = queryTerms.map((term) => [term, Number(held.get(ftsQueryOf([term]), ...values, most + 1).n)]);
+        // A word the document does not hold tells nothing either: with only such words left (a Dutch question to an
+        // English manual) the search by words would find nothing at all. Without a word that tells, the whole query.
+        const telling = counts.filter(([, count]) => count > 0 && count <= most).map(([term]) => term);
+        const common = counts.filter(([, count]) => count > most).map(([term]) => term);
+        return ftsQueryOf(telling.length ? queryTerms.filter((term) => !common.includes(term)) : queryTerms);
+      };
+
+      // The limit per document keeps one long document from filling the results. A search in one document only
+      // (its path as the folder, or a source with a single document) has nothing to keep room for.
+      const searched = Number(db.prepare(`SELECT count(*) AS n FROM (SELECT 1 FROM sources s${filters.length ? ` WHERE ${filters.join(" AND ")}` : ""} LIMIT 2)`).get(...filterValues).n);
+      const oneDocument = searched === 1;
+      const match = oneDocument ? matchInside(filters, filterValues) : ftsQuery(query);
       const get = db.prepare("SELECT c.*, s.corpus, s.path, s.content_path, s.kind, s.title FROM chunks c JOIN sources s ON s.id=c.source_id WHERE c.id=?");
 
       /** The places of the passages that match, by words and by meaning, for these filters. */
-      const ranksFor = (where, values, allowed) => {
-        const lexical = match ? db.prepare(`
-          SELECT c.id, bm25(chunks_fts, 1.0, 2.5, 1.5) AS score
-          FROM chunks_fts JOIN chunks c ON c.id=chunks_fts.rowid JOIN sources s ON s.id=c.source_id
-          WHERE chunks_fts MATCH ?${where.length ? ` AND ${where.join(" AND ")}` : ""} ORDER BY score LIMIT ${LEXICAL_CANDIDATES}
-        `).all(match, ...values) : [];
+      const ranksFor = (where, values, allowed, words = match) => {
+        const lexical = words ? db.prepare(`SELECT c.id, bm25(chunks_fts, 1.0, 2.5, 1.5) AS score ${matching(where)} ORDER BY score LIMIT ${LEXICAL_CANDIDATES}`).all(words, ...values) : [];
         const semantic = byMeaning ? semanticCandidates(store, queryVector, allowed) : [];
         return {
           lexical: new Map(lexical.map((row, index) => [Number(row.id), index + 1])),
@@ -232,10 +256,7 @@ export function createDocumentSearch(db) {
       };
 
       const ranks = ranksFor(filters, filterValues, isAllowed);
-      // The limit per document keeps one long document from filling the results. A search in one document only
-      // (its path as the folder, or a source with a single document) has nothing to keep room for.
-      const searched = Number(db.prepare(`SELECT count(*) AS n FROM (SELECT 1 FROM sources s${filters.length ? ` WHERE ${filters.join(" AND ")}` : ""} LIMIT 2)`).get(...filterValues).n);
-      const perDocumentLimit = searched === 1 || explain ? limit : MAX_PASSAGES_PER_DOCUMENT;
+      const perDocumentLimit = oneDocument || explain ? limit : MAX_PASSAGES_PER_DOCUMENT;
 
       /** The results with these passages promoted, and the ids of the documents among them. */
       const assemble = (promoted) => {
@@ -277,7 +298,9 @@ export function createDocumentSearch(db) {
         return { results, documents };
       };
 
-      const { rare, named } = rarePassages(queryTerms, filters, filterValues);
+      // A word that few documents hold says which document and which page. Inside one document every word of
+      // the query is such a word, so there the rule has nothing to say and nothing is promoted.
+      const { rare, named } = oneDocument ? { rare: [], named: [] } : rarePassages(queryTerms, filters, filterValues);
       const promoted = new Set(rare.map((item) => item.id));
       let found = assemble(promoted);
       // A word that names a document gets a place only while that document is missing from the results.
@@ -299,7 +322,9 @@ export function createDocumentSearch(db) {
           const shownIds = new Set(shown.map((result) => result.id));
           // A PDF has several passages per page, and a read gives the whole page: one place per page.
           const pages = new Set(shown.map((result) => result.page).filter(Boolean));
-          const within = ranksFor([...filters, "c.source_id = ?"], [...filterValues, sourceId], (source) => Number(source.id) === sourceId && isAllowed(source));
+          const inside = [[...filters, "c.source_id = ?"], [...filterValues, sourceId]];
+          // As a search inside that document would rank it.
+          const within = ranksFor(...inside, (source) => Number(source.id) === sourceId && isAllowed(source), oneDocument ? match : matchInside(...inside));
           const places = [];
           for (const candidate of fuse(within)) {
             if (places.length >= otherPlaces) break;

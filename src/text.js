@@ -63,16 +63,69 @@ export function normalizeComparable(value) {
     .replace(/\s+/g, " ");
 }
 
-/** Distinct search tokens of a question, without stopwords (at most 12). */
+// A value written as one word, "2000mAh" or "230V": digits, then a unit of at most this many letters.
+const UNIT_LETTERS = 10;
+const isDigitChar = (char) => char >= "0" && char <= "9";
+const isLetterChar = (char) => Boolean(char) && char.toLowerCase() !== char.toUpperCase();
+
+/** A word of digits and then letters as [digits, letters], or null: "2000mah" is ["2000", "mah"]. */
+function valueParts(word) {
+  let split = 0;
+  while (split < word.length && isDigitChar(word[split])) split += 1;
+  if (split === 0 || split === word.length || word.length - split > UNIT_LETTERS) return null;
+  for (let at = split; at < word.length; at += 1) if (!isLetterChar(word[at])) return null;
+  return [word.slice(0, split), word.slice(split)];
+}
+
+/**
+ * Distinct search tokens of a question, without stopwords (at most 12). A value written as one word also gives its
+ * number and its unit, so that "2000mAh" finds a page that writes "2000 mAh".
+ */
 export function tokensFor(query) {
   const words = String(query || "").toLocaleLowerCase("nl").normalize("NFKD").replace(/\p{M}/gu, "").match(/[\p{L}\p{N}]+/gu) || [];
-  return [...new Set(words)].filter((token) => token.length >= 2 && !STOPWORDS.has(token)).slice(0, 12);
+  const tokens = words.flatMap((word) => [word, ...(valueParts(word) || [])]);
+  return [...new Set(tokens)].filter((token) => token.length >= 2 && !STOPWORDS.has(token)).slice(0, 12);
+}
+
+// The words added to a passage for the full-text index are at most this many.
+const MAX_VALUE_WORDS = 200;
+
+/**
+ * What the full-text index holds of a passage: its text, and behind it the unit of every value that is written as
+ * one word. The index finds words by their beginning, so "2000mAh" was found by "2000" and not by "mAh"; with
+ * "mAh" behind the text it is. A unit of one letter ("12V") is left: a search word has two letters or more.
+ * One pass over the characters, so linear.
+ */
+export function searchableText(text) {
+  const value = String(text ?? "");
+  const added = new Set();
+  let at = 0;
+  while (at < value.length && added.size < MAX_VALUE_WORDS) {
+    if (!isDigitChar(value[at])) {
+      at += 1;
+      continue;
+    }
+    // The whole word of letters and digits that begins here, when a word does begin here.
+    const begins = at === 0 || (!isDigitChar(value[at - 1]) && !isLetterChar(value[at - 1]));
+    let end = at;
+    while (end < value.length && (isDigitChar(value[end]) || isLetterChar(value[end]))) end += 1;
+    if (begins) {
+      const parts = valueParts(value.slice(at, end));
+      if (parts && parts[1].length >= 2) added.add(parts[1]);
+    }
+    at = end;
+  }
+  return added.size ? `${value}\n${[...added].join(" ")}` : value;
+}
+
+/** FTS5 query matching any of these tokens as a prefix, or null when there are none. */
+export function ftsQueryOf(tokens) {
+  return tokens.length ? tokens.map((token) => `"${token.replace(/"/g, '""')}"*`).join(" OR ") : null;
 }
 
 /** FTS5 query matching any token as a prefix, or null when the question has no usable words. */
 export function ftsQuery(query) {
-  const tokens = tokensFor(query).map((token) => `"${token.replace(/"/g, '""')}"*`);
-  return tokens.length ? tokens.join(" OR ") : null;
+  return ftsQueryOf(tokensFor(query));
 }
 
 function codePoint(code, original) {
@@ -146,8 +199,11 @@ export function titleFromText(fileName, text) {
   return (heading || base.replace(/[-_]+/g, " ")).slice(0, 240);
 }
 
+// The size of a passage unless the owner sets another (search.passageChars).
+export const DEFAULT_PASSAGE_CHARS = 1500;
+
 /** Split text into overlapping passages of roughly `maxChars`, keeping line numbers. */
-export function chunksFromLines(text, maxChars = 1500, overlapLines = 3) {
+export function chunksFromLines(text, maxChars = DEFAULT_PASSAGE_CHARS, overlapLines = 3) {
   const lines = text.replace(/\r\n?/g, "\n").split("\n");
   const chunks = [];
   let start = 0;
@@ -170,10 +226,10 @@ export function chunksFromLines(text, maxChars = 1500, overlapLines = 3) {
 }
 
 /** Passages per page, for text whose pages are separated by form feeds (pdftotext output). */
-export function chunksFromPages(text) {
+export function chunksFromPages(text, maxChars = DEFAULT_PASSAGE_CHARS) {
   const result = [];
   for (const [pageIndex, pageText] of text.split("\f").entries()) {
-    for (const chunk of chunksFromLines(pageText)) result.push({ ...chunk, page: pageIndex + 1, lineStart: null, lineEnd: null });
+    for (const chunk of chunksFromLines(pageText, maxChars)) result.push({ ...chunk, page: pageIndex + 1, lineStart: null, lineEnd: null });
   }
   return result;
 }

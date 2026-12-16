@@ -46,7 +46,7 @@ The tests are self-contained: they build a small library in a temporary folder a
 - Code that runs on document content must be linear in the size of the input: no regular expression that can backtrack over an unbounded part of the text. `test/text.test.js` has timing tests for this; extend them when you add a pattern.
 - Messages for the model are either a `UserInputError` (the caller's mistake, with advice) or a `ServiceError` (a problem on the server side, in safe words). Any other error is logged and replaced by a generic message. Never put file paths in a message for the model.
 - The tool names, descriptions and result texts are the interface for small local models. Keep them short and change them only for a reason; a test with a real model runs on the owner's machine, not here, with `arviro eval`.
-- When the index schema changes, raise `INDEX_VERSION` in `src/db.js`. When passages or embedding inputs change in a way that needs new embeddings, change `EMBEDDING_PROFILE`.
+- When the index schema changes, raise `INDEX_VERSION` in `src/db.js`. When passages or embedding inputs change in a way that needs new embeddings, change `EMBEDDING_PROFILE`. When only what the full-text rows hold of a passage changes (`searchableText` in `src/text.js`), change `FULLTEXT_PROFILE`: the next build writes those rows again from the stored passages, without new embeddings.
 - Keep README.md in step with the defaults in `src/config.js`.
 - No personal data in the repository: no real names, home folders, addresses or tokens. Examples use neutral names and places.
 

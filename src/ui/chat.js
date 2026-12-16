@@ -117,6 +117,9 @@ function remember(history) {
   state.current.updated = Date.now();
   state.current.messages = messages;
   state.current.web = $("#web").checked;
+  // The titles of the pages its lookups showed, so that the conversation reads the same when it is opened again.
+  const titles = [...view.documents].slice(-MAX_TITLES);
+  if (titles.length) state.current.titles = Object.fromEntries(titles);
   // The sources of the conversation, when some are left out.
   const chosen = chosenSources();
   if (chosen.length < state.sources.length) state.current.sources = chosen;
@@ -139,39 +142,65 @@ const readerName = (id) => {
 const baseLabels = { ...LABELS, ...texts.labels };
 const labels = { ...baseLabels, searched: (source, ...rest) => baseLabels.searched(readerName(source), ...rest), read: (source, ...rest) => baseLabels.read(readerName(source), ...rest) };
 
+// What cannot stand right before or after a name that is to be replaced: then it is a piece of something longer.
+const PART_OF_A_NAME = /[A-Za-z0-9_\/.:%-]/;
+
+/** `text` with `name` where `piece` stands by itself (also written as code); one pass. */
+function replaceStanding(text, piece, name) {
+  if (!text.includes(piece)) return text;
+  const pieces = [];
+  let from = 0;
+  for (let at = text.indexOf(piece); at >= 0; at = text.indexOf(piece, at + piece.length)) {
+    if (at < from) continue;
+    const before = text[at - 1] || " ";
+    const after = text[at + piece.length] || " ";
+    // A full stop or a colon that ends the sentence or the label is not a part of it: "Searched in book_en_all: ...".
+    const closes = (after === "." || after === ":") && !PART_OF_A_NAME.test(text[at + piece.length + 1] || " ");
+    if (PART_OF_A_NAME.test(before) || (PART_OF_A_NAME.test(after) && !closes)) continue;
+    // Written as code (`piece`) it is a name like any other on the page.
+    const asCode = before === "`" && after === "`" && at - 1 >= from;
+    pieces.push(text.slice(from, asCode ? at - 1 : at), name);
+    from = at + piece.length + (asCode ? 1 : 0);
+  }
+  pieces.push(text.slice(from));
+  return pieces.join("");
+}
+
 /**
- * An answer with the reader's names where the model wrote the id of a source: the ids are what the tools give it.
- * Only an id that cannot be an ordinary word (it has an underscore or a digit) and that stands by itself, not as a
- * piece of a path or of a longer name. One pass per such id.
+ * An answer as a reader sees it. The model writes what the tools give it: the link of an article in a book
+ * ("/kiwix/content/<book>/Cookbook%3ABread") and the id of a source. The page shows the title of the article where
+ * its link stands, whole or as its last part, and the reader's name of a source where its id stands; the
+ * conversation keeps the answer as the model wrote it.
+ * - A link only of a page that a lookup of this conversation showed, in a book (the path of a document of the
+ *   owner's own is a file he knows).
+ * - An id only when it cannot be an ordinary word: it has an underscore, a digit or a hyphen.
  */
-function withReaderNames(text) {
+function shownAnswer(text) {
   let result = text;
+  const books = new Set(state.sources.filter((source) => source.kind === "book").map((source) => source.id));
+  for (const [link, page] of [...view.documents].filter(([, item]) => books.has(item.source)).sort(([a], [b]) => b.length - a.length).slice(0, MAX_TITLES)) {
+    result = replaceStanding(result, link, page.title);
+    // The last part alone, as the model writes it or with its escapes undone: only when it is plainly a link's
+    // part ("Cookbook%3ABread", "Sourdough_Starter"), not a word.
+    const last = link.slice(link.lastIndexOf("/") + 1);
+    let plain = last;
+    try { plain = decodeURIComponent(last); } catch {}
+    for (const part of new Set([last, plain])) if (part.length >= MIN_LINK_PART && (part.includes("%") || part.includes("_") || part.includes(":"))) result = replaceStanding(result, part, page.title);
+  }
   for (const source of state.sources) {
-    if (!source.name || !/[_0-9]/.test(source.id) || !result.includes(source.id)) continue;
-    const name = readerName(source.id);
-    const pieces = [];
-    let from = 0;
-    for (let at = result.indexOf(source.id); at >= 0; at = result.indexOf(source.id, at + source.id.length)) {
-      const before = result[at - 1] || " ";
-      const after = result[at + source.id.length] || " ";
-      if (PART_OF_A_NAME.test(before) || PART_OF_A_NAME.test(after)) continue;
-      // An id written as code (`id`) is a name like any other on the page.
-      const asCode = before === "`" && after === "`" && at - 1 >= from;
-      pieces.push(result.slice(from, asCode ? at - 1 : at), name);
-      from = at + source.id.length + (asCode ? 1 : 0);
-    }
-    pieces.push(result.slice(from));
-    result = pieces.join("");
+    if (source.name && /[_0-9-]/.test(source.id)) result = replaceStanding(result, source.id, readerName(source.id));
   }
   return result;
 }
-const PART_OF_A_NAME = /[A-Za-z0-9_\/.:-]/;
+// The titles of at most so many pages are looked for in an answer, and a link's last part of at least so many characters.
+const MAX_TITLES = 200;
+const MIN_LINK_PART = 6;
 
 const view = createChatView({
   list: $("#messages"),
   quiet: true,
   labels,
-  shown: withReaderNames,
+  shown: (text) => shownAnswer(text),
   onBusy: (busy) => {
     $("#send").classList.toggle("hidden", busy);
     $("#stop").classList.toggle("hidden", !busy);
@@ -338,7 +367,7 @@ function newChat() {
 function showList() {
   const day = (time) => new Date(time).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
   const items = state.conversations.map((conversation) => el("li", {}, [
-    el("button", { type: "button", class: "link grow", onclick: () => { state.current = conversation; view.show(conversation.messages); setWeb(conversation.web === true); showSources(conversation.sources); $("#hello").classList.add("hidden"); $("#list").close(); } }, [
+    el("button", { type: "button", class: "link grow", onclick: () => { state.current = conversation; view.show(conversation.messages, conversation.titles && typeof conversation.titles === "object" ? conversation.titles : {}); setWeb(conversation.web === true); showSources(conversation.sources); $("#hello").classList.add("hidden"); $("#list").close(); } }, [
       el("span", { text: conversation.title || "…" }), el("span", { class: "muted", text: ` ${day(conversation.updated)}` }),
     ]),
     el("button", { type: "button", class: "secondary small", text: texts.remove, onclick: () => {
