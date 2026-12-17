@@ -611,4 +611,8 @@ test("a file download whose file lies in a nested source is listed there, under 
   assert.equal(notice.ok, true);
   assert.equal(notice.detail, 'library.downloads[0] names "offline", but its file lies in "devices" and is listed there; to say so, write "source": "devices", "file": "web/guide.pdf"; library.downloads[1] names "offline", but its file lies in "devices" and is listed there; to say so, write "source": "devices", "file": "parts/part-{n}.pdf"');
   assert.equal((await checkEnvironment(asInner, { sources: [], index: { exists: false } }, { fetchImpl: async () => { throw new Error("offline"); } })).find((check) => check.id === "download-sources"), undefined);
+  // Many such entries: the first two and a count.
+  const many = configWith(Array.from({ length: 6 }, (_, index) => ({ file: `devices/web/manual-${index}.pdf`, url, source: "offline" })));
+  const long = (await checkEnvironment(many, { sources: [], index: { exists: false } }, { fetchImpl: async () => { throw new Error("offline"); } })).find((check) => check.id === "download-sources").detail;
+  assert.match(long, /^6 entries: library\.downloads\[0\] names "offline".*"file": "web\/manual-0\.pdf"; library\.downloads\[1\] .*"file": "web\/manual-1\.pdf"; and 4 more like these$/);
 });
