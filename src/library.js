@@ -192,12 +192,24 @@ export function createLibrary(config, { log = () => {}, fetchImpl = fetch, now =
   let beforeTransfer = () => {};
 
   function loadState() {
+    let data;
     try {
-      const data = JSON.parse(fs.readFileSync(settings.stateFile, "utf8"));
-      return data && typeof data.items === "object" && data.items ? data : { version: 1, items: {} };
+      data = JSON.parse(fs.readFileSync(settings.stateFile, "utf8"));
     } catch {
       return { version: 1, items: {} };
     }
+    if (!data || typeof data.items !== "object" || !data.items) return { version: 1, items: {} };
+    // A file that was recorded under the source its entry names, before it was listed under the nested source it
+    // lies in: what was recorded (its checksum, its server's version) carries over; it is written so at the next save.
+    for (const item of settings.downloads) {
+      for (const alias of item.aliases || []) {
+        const before = `file:${alias}`;
+        if (!data.items[before]) continue;
+        if (!data.items[keyOf(item)]) data.items[keyOf(item)] = data.items[before];
+        delete data.items[before];
+      }
+    }
+    return data;
   }
 
   function saveState(state) {
@@ -210,7 +222,7 @@ export function createLibrary(config, { log = () => {}, fetchImpl = fetch, now =
   function select(names) {
     if (!names.length) return settings.downloads;
     return names.map((name) => {
-      const item = settings.downloads.find((candidate) => candidate.id === name);
+      const item = settings.downloads.find((candidate) => candidate.id === name || candidate.aliases?.includes(name));
       if (!item) throw new UserInputError(`"${name}" is not in library.downloads. Known: ${settings.downloads.map((candidate) => candidate.id).join(", ") || "none"}.`);
       return item;
     });

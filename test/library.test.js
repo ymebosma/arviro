@@ -565,3 +565,54 @@ test("the command line runs library status and update, and the index afterwards"
   assert.equal(unknown.code, 2);
   assert.match(unknown.stderr, /Unknown library command/);
 }, { timeout: 120_000 });
+
+test("a file download whose file lies in a nested source is listed there, under either way of writing it", async () => {
+  const root = path.join(fixture.root, "nested-downloads");
+  const outer = path.join(root, "offline");
+  const inner = path.join(outer, "devices");
+  fs.mkdirSync(inner, { recursive: true });
+  const configWith = (downloads) => normalizeConfig({
+    dataDir: path.join(root, "data"),
+    sources: { offline: { path: outer, description: "Offline" }, devices: { path: inner, description: "Device manuals", private: true } },
+    embedding: { provider: "none" },
+    library: { downloads },
+  });
+  const url = `${remote.url}/docs/guide.pdf`;
+  const asOuter = configWith([{ file: "devices/web/guide.pdf", url, source: "offline" }, { file: "devices/parts/part-{n}.pdf", url: `${remote.url}/docs/part-{n}.pdf`, source: "offline", range: [1, 2], pad: 2 }]);
+  const asInner = configWith([{ file: "web/guide.pdf", url, source: "devices" }]);
+  const [guide, part1] = asOuter.library.downloads;
+  assert.deepEqual([guide.id, guide.source, guide.relative, guide.file], ["devices/web/guide.pdf", "devices", "web/guide.pdf", path.join(inner, "web", "guide.pdf")]);
+  assert.deepEqual(guide.written, { source: "offline", relative: "devices/web/guide.pdf", id: "offline/devices/web/guide.pdf", suggested: "web/guide.pdf" });
+  assert.deepEqual(guide.aliases, ["offline/devices/web/guide.pdf"]);
+  assert.equal(part1.id, "devices/parts/part-01.pdf");
+  assert.equal(part1.written.suggested, "parts/part-{n}.pdf");
+  assert.equal(asInner.library.downloads[0].id, guide.id);
+  assert.equal(asInner.library.downloads[0].written, undefined);
+  // The same file named both ways is one file listed twice.
+  assert.throws(() => configWith([{ file: "devices/web/guide.pdf", url, source: "offline" }, { file: "web/guide.pdf", url, source: "devices" }]), /"devices\/web\/guide\.pdf" is listed twice/);
+
+  // What was recorded under the name the entry used before carries over to the name it is listed under.
+  const stateFile = asOuter.library.stateFile;
+  fs.mkdirSync(path.join(inner, "web"), { recursive: true });
+  fs.writeFileSync(guide.file, "%PDF-1.4 guide, first edition");
+  fs.mkdirSync(path.dirname(stateFile), { recursive: true });
+  fs.writeFileSync(stateFile, JSON.stringify({ version: 1, items: { "file:offline/devices/web/guide.pdf": { file: "guide.pdf", checksum: `sha256:${sha256(Buffer.from("%PDF-1.4 guide, first edition"))}`, url, downloadedAt: "2026-10-01T00:00:00.000Z" } } }));
+  const library = createLibrary(asInner, { ...quiet, now: clock("2026-10-17T12:00:00Z") });
+  const row = library.status().find((item) => item.id === guide.id);
+  assert.deepEqual([row.source, row.exists, row.downloadedAt], ["devices", true, "2026-10-01T00:00:00.000Z"]);
+  const verified = await createLibrary(asOuter, { ...quiet, now: clock("2026-10-17T12:00:00Z") }).verify(["offline/devices/web/guide.pdf"]);
+  assert.deepEqual(verified.map((item) => [item.id, item.status]), [["devices/web/guide.pdf", "ok"]]);
+  const saved = JSON.parse(fs.readFileSync(stateFile, "utf8"));
+  assert.deepEqual(Object.keys(saved.items), ["file:devices/web/guide.pdf"]);
+
+  // The checks name the entry and how to write it, as a notice.
+  const { checkEnvironment } = await import("../src/setup.js");
+  const notice = (await checkEnvironment(asOuter, { sources: [], index: { exists: false } }, { fetchImpl: async () => { throw new Error("offline"); } })).find((check) => check.id === "download-sources");
+  assert.equal(notice.ok, true);
+  assert.equal(notice.detail, 'library.downloads[0] names "offline", but its file lies in "devices" and is listed there; to say so, write "source": "devices", "file": "web/guide.pdf"; library.downloads[1] names "offline", but its file lies in "devices" and is listed there; to say so, write "source": "devices", "file": "parts/part-{n}.pdf"');
+  assert.equal((await checkEnvironment(asInner, { sources: [], index: { exists: false } }, { fetchImpl: async () => { throw new Error("offline"); } })).find((check) => check.id === "download-sources"), undefined);
+  // Many such entries: the first two and a count.
+  const many = configWith(Array.from({ length: 6 }, (_, index) => ({ file: `devices/web/manual-${index}.pdf`, url, source: "offline" })));
+  const long = (await checkEnvironment(many, { sources: [], index: { exists: false } }, { fetchImpl: async () => { throw new Error("offline"); } })).find((check) => check.id === "download-sources").detail;
+  assert.match(long, /^6 entries: library\.downloads\[0\] names "offline".*"file": "web\/manual-0\.pdf"; library\.downloads\[1\] .*"file": "web\/manual-1\.pdf"; and 4 more like these$/);
+});

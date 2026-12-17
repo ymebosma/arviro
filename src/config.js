@@ -337,6 +337,27 @@ function freeSpaceSetting(value) {
   return amount;
 }
 
+/** `file` (as an entry writes it, "{n}" and all) without the folder `folder` in front, or null when it does not begin with it. */
+function insideFolder(file, folder) {
+  const prefix = `${folder.split(path.sep).join("/")}/`;
+  const written = file.replace(/^\.?\//, "");
+  return written.startsWith(prefix) ? written.slice(prefix.length) : null;
+}
+
+/** The document sources whose folder holds `file`, outermost first. */
+function enclosingSources(file, documentSources) {
+  const real = path.join(realPathOrSelf(path.dirname(file)), path.basename(file));
+  return documentSources.filter((candidate) => {
+    const relative = path.relative(realPathOrSelf(candidate.root), real);
+    return relative && relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
+  }).sort((a, b) => realPathOrSelf(a.root).length - realPathOrSelf(b.root).length);
+}
+
+/** The document source whose folder holds `file` most closely, or null: the innermost of nested sources. */
+function innermostSource(file, documentSources) {
+  return enclosingSources(file, documentSources).at(-1) || null;
+}
+
 /**
  * The download list of the library manager (`arviro library`).
  * A ZIM entry names a book in the Kiwix catalogue; a map entry names a region of `maps.regions` and the URL of its extract;
@@ -385,7 +406,17 @@ function libraryConfig(input, { zimDir, regions, dataDir, sources }) {
         const file = path.resolve(source.root, ...relative.split("/"));
         let checksum = null;
         if (entry.checksum != null && entry.checksum !== false && !literal) checksum = httpUrl(new URL(String(entry.checksum).replaceAll("{n}", number ?? ""), url).href, `${label}.checksum`).href;
-        items.push({ id: `${sourceId}/${relative}`, kind: "file", source: sourceId, relative, file, url, checksum, checksumHex, note, refreshDays, entry: index });
+        // A file that lands in a source nested inside the one the entry names belongs to that inner source: it is
+        // indexed there, and listed there. Both ways of writing the entry give the same item.
+        const home = innermostSource(file, documentSources) || source;
+        const homeRelative = home === source ? relative : path.relative(home.root, file).split(path.sep).join("/");
+        items.push({
+          id: `${home.id}/${homeRelative}`, kind: "file", source: home.id, relative: homeRelative, file, url, checksum, checksumHex, note, refreshDays, entry: index,
+          // The names the file has under the sources around its own: what was recorded under one of them is its record.
+          aliases: enclosingSources(file, documentSources).filter((candidate) => candidate !== home).map((candidate) => `${candidate.id}/${path.relative(candidate.root, file).split(path.sep).join("/")}`),
+          // As the entry names it, when that is another source: for the checks.
+          ...(home === source ? {} : { written: { source: sourceId, relative, id: `${sourceId}/${relative}`, suggested: insideFolder(String(entry.file), path.relative(realPathOrSelf(source.root), realPathOrSelf(home.root))) } }),
+        });
       }
     } else {
       throw new ConfigError(`${label} needs "zim" (a name from the Kiwix catalogue), "map" (a region from maps.regions) or "file" (a file in a document source).`);

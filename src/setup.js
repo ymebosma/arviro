@@ -119,6 +119,12 @@ export async function checkEnvironment(config, status, { fetchImpl = fetch, plat
 
   const sources = Object.values(config.sources);
   check("sources", "sources", sources.length > 0, sources.length ? sources.map((source) => source.id).join(", ") : "none configured yet", sources.length ? {} : { advice: { text: "Add a document folder or download a ZIM file or map under Library." } });
+  // A notice, not a fault: a download entry that names a source for a file that lies in a source nested inside it.
+  // The file is listed and indexed under the inner source either way; the entry says it more plainly by naming it.
+  const moved = [...new Map(config.library.downloads.filter((item) => item.written).map((item) => [item.entry, item])).values()];
+  const noticeOf = (item) => `library.downloads[${item.entry}] names "${item.written.source}", but its file lies in "${item.source}" and is listed there${item.written.suggested ? `; to say so, write "source": "${item.source}", "file": "${item.written.suggested}"` : ""}`;
+  // Many such entries (a source that was split) make one long line: the first two, and how many more are like them.
+  if (moved.length) check("download-sources", "downloads in nested sources", true, moved.length <= 3 ? moved.map(noticeOf).join("; ") : `${moved.length} entries: ${moved.slice(0, 2).map(noticeOf).join("; ")}; and ${moved.length - 2} more like these`);
   // A notice, not a fault: the chat page lists the sources for its readers, and a description is written for the model.
   const unnamed = sources.filter((source) => !config.chat.sourceNames[source.id]?.name).map((source) => source.id);
   if (sources.length > 1 && config.server.chatPage) check("source-names", "names for readers", true, unnamed.length ? `no name on the chat page yet for: ${unnamed.join(", ")}; give each a name and a line under Library (chat.sourceNames)` : "every source has a name on the chat page");
