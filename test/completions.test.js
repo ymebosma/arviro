@@ -577,10 +577,49 @@ test("from another address than the computer's own: the chat page answers, the a
   } finally {
     await open.close();
   }
-  // An address the owner did not list yet: the page loads, with its script, and says what is missing; it cannot ask.
+  // An address of this computer's own, not listed: accepted, since it differs on every network the computer is on
+  // (a hotspot, a hotel). A name that is not listed, and an address that is not this computer's, are still refused.
   port = await freePort();
   base = `http://${address}:${port}`;
-  const unlisted = await startServer({ host: "0.0.0.0", port });
+  const own = await startServer({ host: "0.0.0.0", port, allowedHosts: [`my-computer.local:${port}`] });
+  try {
+    assert.deepEqual(await (await fetch(`${base}/chat/api/info`, { headers: { origin: base } })).json(), { name: "Bieb", ready: true, problem: null, web: false, sources: ALL_SOURCES, groups: [] });
+    const asked = await pageTurn(base, "/chat", [user("How do I treat a burn?")], { origin: base });
+    assert.equal(asked.response.status, 200);
+    assert.match(asked.answer, /^Found: /);
+    assert.equal((await pageTurn(base, "/chat", [user("hi")], { origin: "http://evil.example" })).response.status, 403);
+    const asHost = (host, origin) => new Promise((resolve, reject) => {
+      const request = http.request({ host: address, port, path: "/chat/api/info", headers: { host, ...(origin ? { origin } : {}) } }, (res) => { res.resume(); resolve(res.statusCode); });
+      request.on("error", reject);
+      request.end();
+    });
+    assert.equal(await asHost(`192.0.2.77:${port}`), 403, "an address that is not this computer's");
+    assert.equal(await asHost(`${address}:${port + 1}`), 403, "another port");
+    assert.equal(await asHost(`stranger.example:${port}`), 403, "a name that is not listed");
+    assert.equal(await asHost(`${address}:${port}`, `http://${address}:${port}`), 200);
+    // The admin page is for the computer itself, whatever address it is asked at.
+    assert.equal((await fetch(`${base}/admin/`)).status, 404);
+  } finally {
+    await own.close();
+  }
+  // Without a list of hosts, a page at an address that is not this computer's cannot ask either.
+  port = await freePort();
+  const open2 = await startServer({ host: "0.0.0.0", port });
+  try {
+    const status = await new Promise((resolve, reject) => {
+      const request = http.request({ host: address, port, path: "/chat/api/info", headers: { host: `192.0.2.77:${port}`, origin: `http://192.0.2.77:${port}` } }, (res) => { res.resume(); resolve(res.statusCode); });
+      request.on("error", reject);
+      request.end();
+    });
+    assert.equal(status, 403);
+  } finally {
+    await open2.close();
+  }
+  // With server.ownAddresses false, an address the owner did not list yet: the page loads, with its script, and says
+  // what is missing; it cannot ask.
+  port = await freePort();
+  base = `http://${address}:${port}`;
+  const unlisted = await startServer({ host: "0.0.0.0", port, ownAddresses: false });
   try {
     assert.equal((await fetch(`${base}/chat/`)).status, 200);
     assert.equal((await fetch(`${base}/chat/chat.js`, { headers: { origin: base } })).status, 200, "a browser asks for a module script with the page's Origin");

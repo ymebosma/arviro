@@ -2,6 +2,8 @@
 // The server is stateless: every POST is handled on its own, and replies are plain JSON (the chat can stream).
 import crypto from "node:crypto";
 import http from "node:http";
+import net from "node:net";
+import os from "node:os";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { ConfigError, createAdmin } from "./admin.js";
 import { createChat } from "./chat.js";
@@ -55,11 +57,29 @@ function tokenMatches(header, token) {
  * @param {object} [options.admin]  `fetchImpl` and `platform` for the admin page's checks (tests)
  * @returns {Promise<{ url: string, port: number, replace(next): void, close(): Promise<void> }>}
  */
-export function startHttpServer(arviro, { guard, version, log = () => {}, admin: adminOptions = {} }) {
+export function startHttpServer(arviro, { guard, version, log = () => {}, admin: adminOptions = {}, networkInterfaces = os.networkInterfaces }) {
   let current = arviro;
   const { server: settings } = arviro.config;
   const loopbackOnly = LOOPBACK.has(settings.host);
   const allowedHosts = new Set(settings.allowedHosts.map((host) => host.toLowerCase()));
+  let listeningPort = settings.port;
+
+  /**
+   * Whether a Host is a bare address of one of this computer's own network connections, with the server's port. A
+   * page of another site that reaches this server by a name it controls (DNS rebinding) sends that name; a page on
+   * another computer sends that computer's address. Looked up for each request: the addresses change with the network.
+   */
+  function ownAddress(host) {
+    if (loopbackOnly || !settings.ownAddresses) return false;
+    const bracketed = host.startsWith("[");
+    const end = bracketed ? host.indexOf("]") : host.lastIndexOf(":");
+    if (end < 0) return false;
+    const address = bracketed ? host.slice(1, end) : host.slice(0, end);
+    const port = host.slice(bracketed ? end + 2 : end + 1);
+    if ((bracketed && host[end + 1] !== ":") || port !== String(listeningPort) || net.isIP(address) === 0) return false;
+    return Object.values(networkInterfaces()).flat().some((item) => item && item.address.toLowerCase() === address);
+  }
+  const acceptedHost = (host) => allowedHosts.has(host) || ownAddress(host);
   const replace = (next) => {
     const previous = current;
     current = next;
@@ -166,7 +186,7 @@ export function startHttpServer(arviro, { guard, version, log = () => {}, admin:
       if (req.method !== "GET") return send(res, 405, { error: "Method not allowed." }, { allow: "GET" });
       // A question is sent with the page's Origin, which is only accepted at an address the owner listed.
       const host = String(req.headers.host || "").toLowerCase();
-      return send(res, 200, await chatPageInfo(current, scope, () => chat.models(), allowedHosts.has(host) ? null : host));
+      return send(res, 200, await chatPageInfo(current, scope, () => chat.models(), acceptedHost(host) ? null : host));
     }
     if (route !== "chat") return send(res, 404, { error: "Not found." });
     if (req.method !== "POST") return send(res, 405, { error: "Method not allowed." }, { allow: "POST" });
@@ -254,13 +274,13 @@ export function startHttpServer(arviro, { guard, version, log = () => {}, admin:
       // A web page in a browser must not be able to reach a local server (DNS rebinding, cross-site requests).
       // The server's own pages are the exception: their Origin is the Host they were loaded from.
       const host = String(req.headers.host || "").toLowerCase();
-      if ((loopbackOnly || settings.allowedHosts.length) && !allowedHosts.has(host)) return rpcError(res, 403, "Host not allowed.");
+      if ((loopbackOnly || settings.allowedHosts.length) && !acceptedHost(host)) return rpcError(res, 403, "Host not allowed.");
       const origin = req.headers.origin;
       const ownOrigin = Boolean(origin) && origin.toLowerCase() === `http://${host}`;
       // The files of the chat page hold nothing of the library, and a browser asks for a page's scripts with its
       // Origin. They are served at an address the owner has not listed yet, so that the page can say what is missing.
       const pageFile = settings.chatPage && req.method === "GET" && /^\/(?:public\/)?chat\/(?!api\/)/.test(url.pathname);
-      if (origin && !settings.allowedOrigins.includes(origin) && !(ownOrigin && (allowedHosts.has(host) || pageFile))) return rpcError(res, 403, "Origin not allowed.");
+      if (origin && !settings.allowedOrigins.includes(origin) && !(ownOrigin && (acceptedHost(host) || pageFile))) return rpcError(res, 403, "Origin not allowed.");
 
       if (req.method === "GET" && url.pathname === "/health") {
         return send(res, 200, { ok: true, name: SERVER_NAME, version, endpoints: { all: "/mcp", public: "/public/mcp", chat: "/v1", publicChat: "/public/v1", ...(settings.chatPage ? { chatPage: "/chat/", publicChatPage: "/public/chat/" } : {}), ...(adminAllowed(req) ? { admin: "/admin/" } : {}) } });
@@ -309,10 +329,12 @@ export function startHttpServer(arviro, { guard, version, log = () => {}, admin:
     server.once("error", reject);
     server.listen(settings.port, settings.host, () => {
       const { port } = server.address();
+      listeningPort = port;
       for (const name of ["127.0.0.1", "localhost", "[::1]"]) allowedHosts.add(`${name}:${port}`);
       if (!loopbackOnly && !settings.authToken) log(`warning: listening on ${settings.host} without server.authToken; anyone who can reach this port can search every source`);
       // A page asks from the address it was opened at, and that address is only accepted when the owner listed it.
-      if (!loopbackOnly && settings.chatPage && !settings.allowedHosts.length) log(`note: other devices can open the chat page, but it can only ask once their address for this computer is in server.allowedHosts (for example "192.168.1.20:${port}" or "my-computer.local:${port}")`);
+      if (!loopbackOnly && settings.chatPage && settings.ownAddresses) log(`note: other devices can open the chat page at this computer's address on any network it is on (for example http://192.168.1.20:${port}/chat/); a name such as my-computer.local:${port} is accepted once it is in server.allowedHosts`);
+      else if (!loopbackOnly && settings.chatPage && !settings.allowedHosts.length) log(`note: other devices can open the chat page, but it can only ask once their address for this computer is in server.allowedHosts (for example "192.168.1.20:${port}" or "my-computer.local:${port}")`);
       const shownHost = settings.host.includes(":") ? `[${settings.host}]` : settings.host;
       resolve({
         url: `http://${shownHost}:${port}`,

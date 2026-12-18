@@ -524,6 +524,10 @@ export function normalizeConfig(raw, { configPath = null } = {}) {
     admin: serverInput.admin !== false,
     // The chat page on /chat/ and /public/chat/, for whoever can reach the server; who that is follows from `host`.
     chatPage: serverInput.chatPage !== false,
+    // An address of this computer's own network connections, with the server's port, is accepted as Host and as
+    // the Origin of its own pages without being listed: the address differs on every network (a hotspot, a hotel).
+    // Only when the server listens beyond loopback; a name still has to be listed.
+    ownAddresses: serverInput.ownAddresses !== false,
   };
   if (!Number.isInteger(server.port) || server.port < 0 || server.port > 65535) throw new ConfigError("server.port must be a port number.");
 
