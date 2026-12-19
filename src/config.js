@@ -585,6 +585,8 @@ export function normalizeConfig(raw, { configPath = null } = {}) {
     remember: rememberSetting(chatInput.remember, sources),
     // What the chat page calls each source, for its readers.
     sourceNames: sourceNamesSetting(chatInput.sourceNames),
+    // The owner's home place, told to the model with the date and time (not in a conversation that searches the web).
+    home: chatInput.home == null || String(chatInput.home).trim() === "" ? null : String(chatInput.home).split(/\s+/).filter(Boolean).join(" ").slice(0, 80),
   };
   if (!Number.isInteger(chat.numCtx) || chat.numCtx < 1024) throw new ConfigError("chat.numCtx must be a whole number of at least 1024.");
   if (!Number.isInteger(chat.numPredict) || chat.numPredict < 256) throw new ConfigError("chat.numPredict must be a whole number of at least 256.");

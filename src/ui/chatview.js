@@ -22,6 +22,7 @@ export const LABELS = Object.freeze({
   stopped: "[stopped]",
   searched: (source, query, prefix) => (source === "web" ? `Searched the web: "${query}"` : `Searched ${source || "the library"}: "${query}"${prefix ? ` in ${prefix}` : ""}`),
   read: (source, path, offset) => (source === "web" ? `Read on the web: ${path}` : `Read ${source}: ${path}${offset ? ` from ${offset}` : ""}`),
+  calculated: (expression, zone) => [expression ? `Calculated ${expression}` : "", zone ? `Looked up the time in ${zone}` : ""].filter(Boolean).join("; "),
   readList: "Read",
   seenList: "Seen in search results",
   noLookup: "No library lookup in this answer.",
@@ -83,7 +84,8 @@ export function createChatView({ list, quiet = false, labels = {}, shown = (text
   }
 
   const callLabel = (name, args) => (name === "search_library" ? words.searched(args.source || "", args.query || "", args.pathPrefix || "")
-    : name === "read_document" ? words.read(args.source || "", args.path || "", args.offset || 0) : `${name} ${JSON.stringify(args)}`);
+    : name === "read_document" ? words.read(args.source || "", args.path || "", args.offset || 0)
+      : name === "calculate" ? words.calculated(args.expression || "", args.timeZone || "") : `${name} ${JSON.stringify(args)}`);
 
   /** Under an answer: the documents the model actually opened, and (not on a quiet page) those it only saw in search results. */
   function showSources(bubble, turn) {

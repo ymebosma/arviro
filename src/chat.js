@@ -13,6 +13,7 @@ import { saysNotFound } from "./answers.js";
 import { checkCitations, createLedger, ledgerFromHistory } from "./citations.js";
 import { addNumbers, figuresWithoutSource } from "./figures.js";
 import { createMcpServer } from "./mcp.js";
+import { nowNote } from "./calculate.js";
 import { TOOL_READ, TOOL_SEARCH } from "./names.js";
 import { isEmbeddingModel } from "./setup.js";
 import { normalizeComparable, UserInputError } from "./text.js";
@@ -196,7 +197,7 @@ export function outsideCode(answer) {
  * @param {object} options.guard   the repeat guard shared with the HTTP endpoints
  * @param {object} [options.memory]  saves the conversations (conversations.js, chat.remember); without it nothing is saved
  */
-export function createChat({ getArviro, guard, version, log = () => {}, fetchImpl = fetch, memory = null }) {
+export function createChat({ getArviro, guard, version, log = () => {}, fetchImpl = fetch, memory = null, now = () => new Date() }) {
   /** The system prompt with the assistant's name filled in: Arviro is the software, the assistant has its own name. */
   function systemPrompt(config) {
     const file = config.chat.systemPrompt || DEFAULT_PROMPT_FILE;
@@ -208,7 +209,7 @@ export function createChat({ getArviro, guard, version, log = () => {}, fetchImp
 
   /** An MCP client connected to a fresh in-memory server for this conversation turn. */
   async function connectTools(arviro, sessionKey, scope, exclude, web, only) {
-    const server = createMcpServer(arviro, { scope, guard, version, log, sessionKey, exclude, web, only });
+    const server = createMcpServer(arviro, { scope, guard, version, log, sessionKey, exclude, web, only, now });
     const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
     const client = new Client({ name: "arviro-chat", version });
     await Promise.all([server.connect(serverSide), client.connect(clientSide)]);
@@ -256,6 +257,18 @@ export function createChat({ getArviro, guard, version, log = () => {}, fetchImp
     const kept = chosenSources.find((source) => source.id === config.chat.remember[scope])?.id;
     const useWeb = web === true && arviro.web.enabled;
     const history = [{ role: "system", content: `${systemPrompt(config)}${kept ? `\n\n${rememberNote(kept)}` : ""}${useWeb ? `\n\n${webNote()}` : ""}${only ? `\n\n${sourcesNote(only)}` : ""}` }, ...cleanHistory(messages)];
+    // The date and time (and the owner's home place) go with the question, not with the system prompt: the system prompt
+    // stays the same, so Ollama keeps the conversation before the question from one turn to the next.
+    const question = history.findLast((message) => message.role === "user");
+    const withNow = (outgoing) => {
+      if (!question) return outgoing;
+      const at = outgoing.indexOf(question);
+      if (at < 0) return outgoing;
+      const copy = [...outgoing];
+      copy[at] = { ...question, content: `${question.content}\n\n${dateLine}` };
+      return copy;
+    };
+    const dateLine = nowNote({ now: now(), home: config.chat.home, web: useWeb });
     const ledger = ledgerFromHistory(history);
     const namedBefore = answersOnly ? earlierAnswers(history) : "";
     // The numbers the conversation holds apart from the lookups: the user's own, earlier answers, Arviro's notes.
@@ -282,7 +295,7 @@ export function createChat({ getArviro, guard, version, log = () => {}, fetchImp
           headers: { "content-type": "application/json" },
           body: JSON.stringify({
             model: chosen,
-            messages: outgoing,
+            messages: withNow(outgoing),
             ...(offerTools ? { tools: tools.definitions } : {}),
             stream: true,
             ...(think === null ? {} : { think }),

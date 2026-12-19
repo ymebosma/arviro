@@ -11,7 +11,7 @@ import { runEval } from "../src/eval.js";
 import { createGuard } from "../src/guard.js";
 import { startHttpServer } from "../src/http.js";
 import { buildIndex } from "../src/indexer.js";
-import { fixtureConfig, makeFixture } from "./helpers.js";
+import { fixtureConfig, makeFixture, takeDateNote } from "./helpers.js";
 
 const fixture = makeFixture();
 const memoryDir = path.join(fixture.root, "memory");
@@ -70,7 +70,7 @@ function startFakeOllama() {
     let body = "";
     req.on("data", (chunk) => { body += chunk; });
     req.on("end", () => {
-      const request = JSON.parse(body);
+      const request = takeDateNote(JSON.parse(body));
       chats.push(request);
       res.writeHead(200, { "content-type": "application/x-ndjson" });
       const last = request.messages.at(-1);

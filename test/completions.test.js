@@ -13,7 +13,7 @@ import { createGuard } from "../src/guard.js";
 import { startHttpServer } from "../src/http.js";
 import { buildIndex } from "../src/indexer.js";
 import { createWeb } from "../src/web.js";
-import { fixtureConfig, makeFixture } from "./helpers.js";
+import { fixtureConfig, makeFixture, takeDateNote } from "./helpers.js";
 
 const fixture = makeFixture();
 // Long enough to count as an answer written again, next to a first answer of some 600 characters.
@@ -38,7 +38,7 @@ function startFakeOllama() {
     let body = "";
     req.on("data", (chunk) => { body += chunk; });
     req.on("end", () => {
-      const request = JSON.parse(body);
+      const request = takeDateNote(JSON.parse(body));
       chats.push(request);
       res.writeHead(200, { "content-type": "application/x-ndjson" });
       const last = request.messages.at(-1);
@@ -164,8 +164,23 @@ test("a request is answered with the library tools and Arviro's own prompt", asy
   const [first] = ollama.chats;
   assert.equal(first.model, "chatty:latest");
   assert.deepEqual(first.messages, [{ role: "system", content: "You are Bieb, the test assistant." }, { role: "user", content: "How long should I cool\na burn?" }]);
-  assert.deepEqual(first.tools.map((tool) => tool.function.name), ["search_library", "read_document"]);
+  assert.deepEqual(first.tools.map((tool) => tool.function.name), ["search_library", "read_document", "calculate"]);
   assert.deepEqual(first.tools[0].function.parameters.properties.source.enum, ["library", "wiki", "wikipedia", "wikivoyage", "maps"]);
+  // The date and time go behind the question, not into the system prompt, so the system prompt is the same every turn.
+  assert.match(first.dateNote, /^\(Note from Arviro: it is now \w+day \d{1,2} \w+ \d{4}, \d{2}:\d{2} \([^)]*\) on this computer\.\)$/);
+  assert.equal(ollama.chats[1].dateNote, first.dateNote, "one time for every round of a turn");
+});
+
+test("the owner's home place goes with the date and time, unless the conversation searches the web", async () => {
+  const home = await startServer({}, { home: "Zwolle" });
+  try {
+    ollama.chats.length = 0;
+    await pageTurn(home.url, "/chat", [user("Where is the nearest pharmacy?")]);
+    assert.match(ollama.chats[0].dateNote, / The user's home is Zwolle, unless the user says where they are now\.\)$/);
+    assert.doesNotMatch(ollama.chats[0].messages[0].content, /Zwolle/);
+  } finally {
+    await home.close();
+  }
 });
 
 test("the public endpoint does not show private sources", async () => {
@@ -671,7 +686,7 @@ test("the web is a source for a conversation whose reader switched it on, and fo
     res.end(JSON.stringify({ results: [{ url, title: "Storm tonight", content: "A storm reaches the coast tonight." }] }));
   });
   await new Promise((resolve) => engine.listen(0, "127.0.0.1", resolve));
-  const withWeb = await startServer({}, {}, { search: "searxng", url: `http://127.0.0.1:${engine.address().port}` });
+  const withWeb = await startServer({}, { home: "Zwolle" }, { search: "searxng", url: `http://127.0.0.1:${engine.address().port}` });
   const offered = () => ollama.chats[0].tools[0].function.parameters.properties.source.enum;
   const question = [user("Look on the internet: is there a storm tonight?")];
   const turn = async (route, body, headers = {}) => {
@@ -689,6 +704,9 @@ test("the web is a source for a conversation whose reader switched it on, and fo
     assert.equal(on.status, 200);
     assert.deepEqual(offered(), ["library", "wiki", "wikipedia", "wikivoyage", "maps", "web"]);
     assert.match(ollama.chats[0].messages[0].content, /the user has switched on web search for this conversation/);
+    // The home place stays out of a conversation that searches the web: the model could put it in a search.
+    assert.match(ollama.chats[0].dateNote, /^\(Note from Arviro: it is now /);
+    assert.doesNotMatch(JSON.stringify(ollama.chats[0]), /Zwolle/);
     // The note names no kind of thing as an example of what the web is for.
     assert.doesNotMatch(ollama.chats[0].messages[0].content.split("(Note from Arviro: the user has switched on web search")[1], /\b(?:car|device|recipe|weather|train)\b/i);
     assert.deepEqual(searches, ["Look on the internet: is there a storm tonight?"]);
