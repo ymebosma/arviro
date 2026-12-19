@@ -271,9 +271,11 @@ export function createChat({ getArviro, guard, version, log = () => {}, fetchImp
     const dateLine = nowNote({ now: now(), home: config.chat.home, web: useWeb });
     const ledger = ledgerFromHistory(history);
     const namedBefore = answersOnly ? earlierAnswers(history) : "";
-    // The numbers the conversation holds apart from the lookups: the user's own, earlier answers, Arviro's notes.
+    // The numbers the conversation holds apart from the lookups: the user's own, earlier answers, Arviro's notes, and
+    // the date and time behind the question.
     const said = new Set();
     for (const message of history) if (message.role !== "tool") addNumbers(message.content, said);
+    addNumbers(dateLine, said);
     const facts = { looked: false, rescued: false, thinkCut: false, reasked: 0, checked: false, checkChanged: false, checkSetAside: false, made: false, ranOut: false, rounds: 0 };
     // What the check round wrote when it was set aside, for `arviro eval`.
     let setAside = null;

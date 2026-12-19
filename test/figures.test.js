@@ -13,6 +13,15 @@ test("a figure that no lookup showed is named once, as it is written", () => {
   assert.deepEqual(figuresWithoutSource("It weighs about 1250 kg.", known), ["1250 kg"]);
 });
 
+test("a decimal with zeros behind it is the same number, a group of thousands is not", () => {
+  const known = addNumbers("819 / 2 = 409.5; 0.25 = 1.5", new Set());
+  assert.deepEqual(figuresWithoutSource("Each gets 409,50 litres, or 409.500 ml, or 0,250 l, or 1,50 l.", known), ["409.500 ml", "0,250 l"]);
+  // Either way round: the lookup wrote the zero, the answer leaves it out.
+  assert.deepEqual(figuresWithoutSource("It is 2,3 bar and 12.5 l.", addNumbers("2.30 bar, 12,50 l", new Set())), []);
+  // "1,250" can be twelve hundred and fifty: not the 125 or the 1.25 of a lookup.
+  assert.deepEqual(figuresWithoutSource("It holds 1,250 litres.", addNumbers("125 l; 1.25 l", new Set())), ["1,250 litres"]);
+});
+
 test("what is no figure is left alone: single digits, list numbers and numbers inside names, paths and links", () => {
   const none = new Set();
   assert.deepEqual(figuresWithoutSource("Take 3 steps and wait 5 minutes.", none), []);
