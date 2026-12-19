@@ -54,11 +54,12 @@ function writeCliConfig() {
   return configPath;
 }
 
-test("the server offers two read-only tools and describes the sources", async () => {
+test("the server offers read-only tools and describes the sources", async () => {
   const client = await connect("all");
   assert.deepEqual(client.getServerVersion().name, "arviro");
   const { tools } = await client.listTools();
-  assert.deepEqual(tools.map((tool) => tool.name), ["search_library", "read_document"]);
+  assert.deepEqual(tools.map((tool) => tool.name), ["search_library", "read_document", "calculate"]);
+  assert.equal(tools[2].annotations.readOnlyHint, true);
   const [search, read] = tools;
   assert.deepEqual(search.inputSchema.properties.source.enum, ["library", "wiki", "wikipedia", "wikivoyage", "maps"]);
   assert.match(search.inputSchema.properties.source.description, /- library: Test library/);
@@ -69,6 +70,21 @@ test("the server offers two read-only tools and describes the sources", async ()
   assert.deepEqual(read.inputSchema.properties.source.enum, ["library", "wiki", "wikipedia", "wikivoyage"]);
   assert.equal(search.annotations.readOnlyHint, true);
   await client.close();
+});
+
+test("calculate: exact arithmetic and the time in a time zone, through the protocol, in either scope", async () => {
+  for (const scope of ["all", "public"]) {
+    const client = await connect(scope);
+    const text = async (args) => (await client.callTool({ name: "calculate", arguments: args })).content[0].text;
+    assert.equal(await text({ expression: "(2.5 * 70) / 1000" }), "(2.5 * 70) / 1000 = 0.175");
+    assert.equal(await text({ expression: "15% * 80" }), "15% * 80 = 12");
+    assert.match(await text({ timeZone: "Asia/Tokyo" }), /^Now in Asia\/Tokyo: \w+day \d{1,2} \w+ \d{4}, \d{2}:\d{2} \(Asia\/Tokyo, UTC\+9\)$/);
+    assert.match(await text({ expression: "2 + 2", timeZone: "UTC" }), /^2 \+ 2 = 4\nNow in UTC: .* \(UTC\)$/);
+    assert.match(await text({ expression: "2 +" }), /^calculate could not do this: The expression ends too early\./);
+    assert.match(await text({ timeZone: "Mars/Olympus" }), /^calculate could not do this: "Mars\/Olympus" is not a time zone\./);
+    assert.match(await text({}), /^calculate could not do this: Give an expression to calculate, or a time zone\./);
+    await client.close();
+  }
 });
 
 test("search and read work through the protocol", async () => {

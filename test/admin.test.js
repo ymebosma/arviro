@@ -14,7 +14,7 @@ import { addFileDownload, addMapDownload, addZimDownload, homeRelative, readRawC
 import { createGuard } from "../src/guard.js";
 import { startHttpServer } from "../src/http.js";
 import { adviceFor, checkEnvironment, hasModel, isEmbeddingModel, recommendChatModel } from "../src/setup.js";
-import { makeFixture, startFakeDownloads, startFakeKiwixTools, WIKIPEDIA_BOOK } from "./helpers.js";
+import { makeFixture, startFakeDownloads, startFakeKiwixTools, WIKIPEDIA_BOOK, takeDateNote } from "./helpers.js";
 
 const fixture = makeFixture();
 const remote = startFakeDownloads();
@@ -52,7 +52,7 @@ function startFakeOllama() {
       let body = "";
       req.on("data", (chunk) => { body += chunk; });
       req.on("end", () => {
-        const request = JSON.parse(body);
+        const request = takeDateNote(JSON.parse(body));
         chats.push(request);
         if (request.model === "no-tools") { res.writeHead(400, { "content-type": "application/json" }); return res.end(JSON.stringify({ error: "registry.ollama.ai/library/no-tools does not support tools" })); }
         res.writeHead(200, { "content-type": "application/x-ndjson" });
@@ -709,7 +709,7 @@ test("the chat answers with the library tools through Ollama", async () => {
     assert.equal(ollama.chats.length, 2);
     assert.equal(ollama.chats[0].messages[0].role, "system");
     assert.equal(ollama.chats[0].messages[0].content, "You are Bieb, the test assistant. Sign as Bieb.", "the assistant's name is filled in everywhere");
-    assert.deepEqual(ollama.chats[0].tools.map((tool) => tool.function.name), ["search_library", "read_document"]);
+    assert.deepEqual(ollama.chats[0].tools.map((tool) => tool.function.name), ["search_library", "read_document", "calculate"]);
     assert.deepEqual(ollama.chats[0].tools[0].function.parameters.properties.source.enum, ["library", "wiki", "wikipedia", "wikivoyage", "maps"]);
     assert.equal(ollama.chats[0].options.num_ctx, 16_384);
     assert.equal(ollama.chats[0].options.num_predict, 8192);

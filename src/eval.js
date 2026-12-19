@@ -385,6 +385,7 @@ async function askOne(chat, model, item, sessionKey, web = false) {
         if (searches.has(key)) row.repeated += 1;
         searches.add(key);
       }
+      if (event.type === "tool" && event.name === "calculate") row.calculations = (row.calculations || 0) + 1;
       if (event.type === "tool" && event.name === "read_document") {
         row.reads += 1;
         if (web && event.args?.source === WEB_SOURCE) { webPages.add(String(event.args?.path || "")); row.webReads = webPages.size; }
@@ -600,6 +601,7 @@ export function formatRow(row, index) {
     if (row.unverified?.length) parts.push(`MADE-UP SOURCE: ${shorten(row.unverified)}`);
     if (row.figures?.length) parts.push(`figures no lookup showed: ${shorten(row.figures)}`);
     if (row.ranOut) parts.push("lookups ran out");
+    if (row.calculations) parts.push(`calculated x${row.calculations}`);
     if (row.rescued) parts.push("second try");
     if (row.thinkCut) parts.push("thinking cut");
     if (row.reasked) parts.push("asked again");

@@ -404,3 +404,18 @@ export function startFakeKiwixTools() {
   remote.close = () => new Promise((resolve) => { remote.server.closeAllConnections(); remote.server.close(resolve); });
   return remote;
 }
+
+/**
+ * The chat puts the date and time behind the question (src/calculate.js, nowNote). A stand-in model answers the
+ * question as the user wrote it: this takes the line off and keeps it as `request.dateNote`, for the tests that ask.
+ */
+export function takeDateNote(request) {
+  for (const message of request.messages || []) {
+    if (message.role !== "user" || typeof message.content !== "string") continue;
+    const at = message.content.lastIndexOf("\n\n(Note from Arviro: it is now ");
+    if (at < 0) continue;
+    request.dateNote = message.content.slice(at + 2);
+    message.content = message.content.slice(0, at);
+  }
+  return request;
+}
