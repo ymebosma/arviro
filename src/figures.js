@@ -1,7 +1,7 @@
 // Figures in an answer that no lookup showed: a number the model gives while no search result, no document it read
 // and nothing said in the conversation holds that number. It is a number from the model's memory, or one it worked
-// out itself. The comparison is on the digits alone, so "1.248", "1 248" and "1,248" are one number and "45.0" is
-// "45"; a rounded number ("about 1200" for 1248) counts as not shown. That makes this a count to compare versions
+// out itself. The comparison is on the digits alone, so "1.248", "1 248" and "1,248" are one number, "45.0" is
+// "45" and "409,50" is "409.5"; a rounded number ("about 1200" for 1248) counts as not shown. That makes this a count to compare versions
 // and models with (`arviro eval`) and a hint for the model's own check, not a verdict for the reader.
 // Everything is one pass over the characters, so linear in the length of the text.
 
@@ -84,13 +84,23 @@ function hasOwnWordBehind(text, end) {
   return !POINTER_JOINERS.has(word) && !POINTER_WORDS.has(word);
 }
 
-/** The forms a number is compared by: its digits, and its digits without a last group of zeros ("45.0", "45,00"). */
+/**
+ * The forms a number is compared by: its digits, its digits without a last group of zeros ("45.0", "45,00"), and
+ * without the zeros that end a last group of decimals ("409,50" is "409.5"). A last group of three digits keeps its
+ * zeros, since it can be thousands: "1,250" is not "1.25".
+ */
 function keys(groups) {
   const forms = [groups.join("")];
   let kept = groups;
   while (kept.length > 1 && !kept.at(-1).replaceAll("0", "")) {
     kept = kept.slice(0, -1);
     forms.push(kept.join(""));
+  }
+  const last = kept.at(-1);
+  if (kept.length > 1 && last.length !== 3 && last.endsWith("0")) {
+    let end = last.length;
+    while (last[end - 1] === "0") end -= 1;
+    forms.push(kept.slice(0, -1).join("") + last.slice(0, end));
   }
   return forms;
 }

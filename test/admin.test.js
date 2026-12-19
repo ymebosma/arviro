@@ -184,6 +184,17 @@ function startFakeOllama() {
           line({ role: "assistant", content: "Cool it for 20 minutes with water of 15 °C, also for a child of 12 (manuals/first-aid.md)." });
           return finish();
         }
+        // "dater" calculates once and then writes the date of the note behind the question and the result with a
+        // decimal comma and a trailing zero, beside a figure of its own.
+        if (request.model === "dater") {
+          if (last.role === "user") {
+            line({ role: "assistant", content: "", tool_calls: [{ function: { name: "calculate", arguments: { expression: "819 / 2" } } }] });
+            return finish();
+          }
+          const date = /it is now \w+day (\d{1,2} \w+ \d{4}), (\d{2}:\d{2})/.exec(request.dateNote || "");
+          line({ role: "assistant", content: `Today is ${date?.[1]}, ${date?.[2]}. Each person gets 409,50 litres, and the water keeps for 55 days.` });
+          return finish();
+        }
         // A "slow" model thinks forever: the connection stays open until the client gives up.
         if (request.model === "slow") return line({ role: "assistant", content: "", thinking: "Hmm" });
         // A "looping" model thinks until num_predict cuts it off, without any answer.
@@ -848,6 +859,10 @@ test("the chat helps small models: a last round without tools, a second try, a t
     const counter = await chatTurn(other.url, { messages: [{ role: "user", content: "How long should I cool a burn of a child of 12?" }], model: "counter" });
     assert.deepEqual(counter.events.find((event) => event.type === "turn").figures, ["20 minutes", "15 °C"]);
     assert.doesNotMatch(answerOf(counter.events), /Arviro/);
+    // The date and time behind the question and a calculated result count as shown, in any spelling.
+    const dater = await chatTurn(other.url, { messages: [{ role: "user", content: "How much water per person?" }], model: "dater" });
+    assert.match(answerOf(dater.events), /^Today is \d{1,2} \w+ \d{4}, \d{2}:\d{2}\. Each person gets 409,50 litres/);
+    assert.deepEqual(dater.events.find((event) => event.type === "turn").figures, ["55 days"]);
     // A turn whose lookups ran out says so.
     assert.equal(searcher.events.find((event) => event.type === "turn").ranOut, true);
   } finally {
