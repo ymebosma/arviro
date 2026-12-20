@@ -9,6 +9,8 @@ import zlib from "node:zlib";
 import { normalizeConfig } from "../src/config.js";
 import { PREFIX } from "../src/embeddings.js";
 
+// A picture of one red pixel, as base64: the photo of the tests (src/images.js).
+export const TINY_PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGM4IScHAAK2AQU0pnWqAAAAAElFTkSuQmCC";
 export const WIKIPEDIA_BOOK = "wikipedia_nl_all_nopic_2026-04";
 export const WIKIVOYAGE_BOOK = "wikivoyage_nl_all_maxi_2026-09";
 

@@ -3,8 +3,9 @@
 // the thinking budget, the extra tries, the check round and the source check.
 // The app sends the conversation; Arviro adds its own system prompt and runs its own tools. A system prompt
 // and tools from the app are left out, and so is everything in the conversation but the texts of the user
-// and the assistant.
+// and the assistant and the user's photos.
 import crypto from "node:crypto";
+import { imagesOf } from "./images.js";
 
 // The model ids a chat app sees, one per scope, so that an app with both connections can tell them apart.
 export const MODEL_IDS = Object.freeze({ all: "arviro", public: "arviro-public" });
@@ -23,7 +24,10 @@ function textOf(content) {
   return content.filter((part) => part && part.type === "text" && typeof part.text === "string").map((part) => part.text).join("\n");
 }
 
-/** The conversation of a request as the chat takes it: what the user and the assistant wrote, in order. */
+/**
+ * The conversation of a request as the chat takes it: what the user and the assistant wrote, in order, and the photos
+ * of the user's messages (src/images.js): only a picture inside the request, never one at an address.
+ */
 export function conversationFrom(body) {
   const messages = Array.isArray(body?.messages) ? body.messages : [];
   const kept = [];
@@ -31,7 +35,8 @@ export function conversationFrom(body) {
     if (!message || typeof message !== "object") continue;
     if (message.role !== "user" && message.role !== "assistant") continue;
     const content = textOf(message.content);
-    if (content.trim()) kept.push({ role: message.role, content });
+    const images = message.role === "user" ? imagesOf(message) : [];
+    if (content.trim() || images.length) kept.push({ role: message.role, content, ...(images.length ? { images } : {}) });
   }
   return kept;
 }

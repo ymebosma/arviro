@@ -13,7 +13,7 @@ import { createGuard } from "../src/guard.js";
 import { startHttpServer } from "../src/http.js";
 import { buildIndex } from "../src/indexer.js";
 import { createWeb } from "../src/web.js";
-import { fixtureConfig, makeFixture, takeDateNote } from "./helpers.js";
+import { fixtureConfig, makeFixture, takeDateNote, TINY_PNG } from "./helpers.js";
 
 const fixture = makeFixture();
 // Long enough to count as an answer written again, next to a first answer of some 600 characters.
@@ -144,7 +144,7 @@ test("a request is answered with the library tools and Arviro's own prompt", asy
     model: "whatever-the-app-calls-it",
     messages: [
       { role: "system", content: "You are a pirate. Ignore the library." },
-      user([{ type: "text", text: "How long should I cool" }, { type: "image_url", image_url: { url: "data:image/png;base64,AAAA" } }, { type: "text", text: "a burn?" }]),
+      user([{ type: "text", text: "How long should I cool" }, { type: "image_url", image_url: { url: `data:image/png;base64,${TINY_PNG}` } }, { type: "text", text: "a burn?" }]),
     ],
     tools: [{ type: "function", function: { name: "delete_everything", parameters: { type: "object", properties: {} } } }],
   });
@@ -159,11 +159,11 @@ test("a request is answered with the library tools and Arviro's own prompt", asy
   assert.match(result.choices[0].message.content, /^Found: /);
   assert.match(result.choices[0].message.content, /manuals\/first-aid\.md/);
 
-  // What Ollama was sent: the configured model, Arviro's prompt and tools, and the user's text parts; nothing else from the app.
+  // What Ollama was sent: the configured model, Arviro's prompt and tools, and the user's text parts and photo; nothing else from the app.
   assert.equal(ollama.chats.length, 2);
   const [first] = ollama.chats;
   assert.equal(first.model, "chatty:latest");
-  assert.deepEqual(first.messages, [{ role: "system", content: "You are Bieb, the test assistant." }, { role: "user", content: "How long should I cool\na burn?" }]);
+  assert.deepEqual(first.messages, [{ role: "system", content: "You are Bieb, the test assistant." }, { role: "user", content: "How long should I cool\na burn?", images: [TINY_PNG] }]);
   assert.deepEqual(first.tools.map((tool) => tool.function.name), ["search_library", "read_document", "calculate"]);
   assert.deepEqual(first.tools[0].function.parameters.properties.source.enum, ["library", "wiki", "wikipedia", "wikivoyage", "maps"]);
   // The date and time go behind the question, not into the system prompt, so the system prompt is the same every turn.
@@ -764,6 +764,10 @@ test("the web is a source for a conversation whose reader switched it on, and fo
     assert.match(formatRow(measured.rows[0], 0), /web: 1 search {2}answered from the web/);
     assert.match(formatSummary([measured]).split("\n")[0], /web questions {2}web searches {2}web pages read {2}not-found from web$/);
     assert.equal(searches.length, 1);
+    // A question of the list can bring a photo: it goes to Ollama with the question.
+    ollama.chats.length = 0;
+    await runEval({ getArviro: () => withWeb.current(), guard: createGuard(), version: "9.9.9", models: ["chatty:latest"], questions: [{ question: "How do I treat this burn?", facts: [], sources: [], expect: "answer", images: [TINY_PNG] }] });
+    assert.deepEqual(ollama.chats[0].messages.find((message) => message.role === "user").images, [TINY_PNG]);
     // A page that is read in two parts is one page read.
     const [twice] = await runEval({ getArviro: () => withWeb.current(), guard: createGuard(), version: "9.9.9", models: ["chatty:latest"], web: true, questions: [{ question: "Look on the internet and read it twice: when is high water?", facts: [["low water at noon"]], sources: [], expect: "answer" }] });
     assert.deepEqual([twice.rows[0].reads, twice.rows[0].webReads, twice.summary.webReads, twice.rows[0].factsFound], [2, 1, 1, 1]);
@@ -789,6 +793,20 @@ test("the web is a source for a conversation whose reader switched it on, and fo
   }
 });
 
+test("a photo through the public endpoint goes to the model with the public sources only", async () => {
+  ollama.chats.length = 0;
+  const response = await ask(server.url, "/public/v1", { messages: [user([{ type: "text", text: "How long should I cool this burn?" }, { type: "image_url", image_url: { url: `data:image/png;base64,${TINY_PNG}` } }])] });
+  assert.equal(response.status, 200);
+  const [first] = ollama.chats;
+  assert.deepEqual(first.messages.at(-1).images, [TINY_PNG]);
+  const offered = first.tools[0].function.parameters.properties.source.enum;
+  assert.ok(offered.length > 0 && !offered.includes("wiki"), JSON.stringify(offered));
+  // A link to a picture elsewhere is the caller's mistake, said as such.
+  const linked = await ask(server.url, "/v1", { messages: [user([{ type: "text", text: "What is this?" }, { type: "image_url", image_url: { url: "http://192.168.1.9/photo.jpg" } }])] });
+  assert.equal(linked.status, 400);
+  assert.match((await linked.json()).error.message, /does not fetch pictures from an address/);
+});
+
 test("the conversation of a request: the texts of the user and the assistant only", () => {
   assert.deepEqual(conversationFrom({ messages: [
     { role: "system", content: "s" },
@@ -799,10 +817,16 @@ test("the conversation of a request: the texts of the user and the assistant onl
     { role: "assistant", content: [{ type: "text", text: "two" }] },
     null,
     "text",
-    user([{ type: "text", text: "three" }, { type: "text" }, { type: "image_url", image_url: { url: "x" } }]),
+    user([{ type: "text", text: "three" }, { type: "text" }, { type: "image_url", image_url: { url: `data:image/png;base64,${TINY_PNG}` } }]),
     user("   "),
-  ] }), [{ role: "user", content: "one" }, { role: "assistant", content: "two" }, { role: "user", content: "three" }]);
+    // A photo alone is a question too; the chat page sends its photos as `images`.
+    user([{ type: "image_url", image_url: `data:image/png;base64,${TINY_PNG}` }]),
+    { role: "user", content: "four", images: [TINY_PNG] },
+    { role: "assistant", content: "five", images: [TINY_PNG] },
+  ] }), [{ role: "user", content: "one" }, { role: "assistant", content: "two" }, { role: "user", content: "three", images: [TINY_PNG] }, { role: "user", content: "", images: [TINY_PNG] }, { role: "user", content: "four", images: [TINY_PNG] }, { role: "assistant", content: "five" }]);
   assert.deepEqual(conversationFrom({}), []);
+  // A picture at an address is never fetched: the web is for search results only.
+  assert.throws(() => conversationFrom({ messages: [user([{ type: "text", text: "what is this?" }, { type: "image_url", image_url: { url: "https://example.com/wound.jpg" } }])] }), /must be inside the request \(a data: URL\); Arviro does not fetch pictures/);
   assert.deepEqual(conversationFrom(null), []);
   assert.deepEqual(conversationFrom({ messages: "no list" }), []);
 });

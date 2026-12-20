@@ -5,6 +5,7 @@ import {
   guessLanguage, normalizePathPrefix, numberedLines, properNamePhrases, properNames, searchableText, squeezeSpaces, stripTags, titleFromText, tokensFor, UserInputError,
 } from "../src/text.js";
 import { addNumbers, figuresWithoutSource } from "../src/figures.js";
+import { cleanImage } from "../src/images.js";
 
 /** Run `work` and fail when it takes longer than a second: guards against patterns that backtrack. */
 function fast(label, work) {
@@ -77,6 +78,8 @@ test("hostile documents are processed in linear time", () => {
   fast("very many numbers", () => figuresWithoutSource("12 a 3,5 ".repeat(100_000), addNumbers("7 ".repeat(100_000), new Set())));
   fast("one very long number", () => figuresWithoutSource(`${"1".repeat(300_000)} ${"1 234".repeat(60_000)}${"1.".repeat(100_000)}`, new Set()));
   fast("very many page numbers", () => figuresWithoutSource("p. 12, 22 and 31 – 45 litres; ".repeat(60_000), new Set()));
+  // A photo, checked before it goes to Ollama (src/images.js).
+  fast("a photo that is almost base64", () => assert.throws(() => cleanImage(`${"A".repeat(6_000_000)}!AAA`)));
   fast("a long line of list marks", () => figuresWithoutSource(`${"- ".repeat(150_000)}12. x`, new Set()));
   fast("many unclosed tags", () => htmlToText("<".repeat(300_000)));
   fast("many unclosed block tags", () => htmlToText("<p ".repeat(200_000)));

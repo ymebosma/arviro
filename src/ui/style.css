@@ -109,6 +109,14 @@ body.chatpage #messages:empty { flex: 0 0 auto; padding: 0; }
 .composer { padding: 8px 0 calc(10px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); align-items: flex-end; flex-wrap: nowrap; }
 .composer textarea { font-size: 16px; min-width: 0; max-height: 40vh; }
 body.chatpage .msg { max-width: 92%; }
+/* Photos with a question: those chosen for the next one above the composer, and those sent in the question's bubble. */
+.photostrip { display: flex; gap: 8px; flex-wrap: wrap; padding: 6px 0; }
+.photochip { position: relative; display: inline-block; }
+.photochip img { width: 64px; height: 64px; object-fit: cover; border-radius: 6px; border: 1px solid var(--line); display: block; }
+.photochip button { position: absolute; top: -6px; right: -6px; padding: 0 6px; line-height: 18px; border-radius: 50%; background: var(--bg, #fff); }
+.msg .photos { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 4px; }
+.msg .photos img { max-width: 220px; max-height: 220px; border-radius: 6px; display: block; }
+.msg .photomark { opacity: 0.8; font-size: 13px; }
 .call.work .steps { padding: 4px 0 0 14px; }
 .call.work .steps > div { margin: 2px 0; overflow-wrap: anywhere; }
 .call.work pre.thinking { font-family: inherit; color: var(--muted); max-height: 140px; font-size: 12px; }

@@ -12,6 +12,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { saysNotFound } from "./answers.js";
 import { checkCitations, createLedger, ledgerFromHistory } from "./citations.js";
 import { addNumbers, figuresWithoutSource } from "./figures.js";
+import { imagesOf, keepNewestImages } from "./images.js";
 import { createMcpServer } from "./mcp.js";
 import { nowNote } from "./calculate.js";
 import { TOOL_READ, TOOL_SEARCH } from "./names.js";
@@ -108,15 +109,34 @@ function cleanHistory(messages) {
   const kept = [];
   for (const message of messages.slice(-MAX_HISTORY)) {
     if (!message || typeof message !== "object") continue;
-    const content = String(message.content ?? "").slice(0, MAX_MESSAGE_CHARS);
-    if (message.role === "user" && content.trim()) kept.push({ role: "user", content });
+    const content = (Array.isArray(message.content) ? "" : String(message.content ?? "")).slice(0, MAX_MESSAGE_CHARS);
+    if (message.role === "user") {
+      // A photo goes to Ollama with the message it came with (src/images.js).
+      const images = imagesOf(message);
+      if (content.trim() || images.length) kept.push({ role: "user", content, ...(images.length ? { images } : {}) });
+    }
     else if (message.role === "assistant") {
       const toolCalls = Array.isArray(message.tool_calls) ? message.tool_calls.slice(0, 8) : null;
       kept.push({ role: "assistant", content, ...(toolCalls?.length ? { tool_calls: toolCalls } : {}) });
     } else if (message.role === "tool") kept.push({ role: "tool", content, ...(message.tool_name ? { tool_name: String(message.tool_name) } : {}) });
   }
   if (!kept.length || kept.at(-1).role !== "user") throw new UserInputError("The last message must be from the user.");
-  return kept;
+  return keepNewestImages(kept);
+}
+
+/**
+ * Whether a model can see pictures, as Ollama says it (`capabilities` of /api/show holds "vision"). Unknown (null) when
+ * Ollama does not say: an older Ollama has no capabilities, and then the photo is sent.
+ */
+export async function canSee(url, model, fetchImpl = fetch) {
+  try {
+    const response = await fetchImpl(`${url}/api/show`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ model }), signal: AbortSignal.timeout(5000) });
+    if (!response.ok) return null;
+    const capabilities = (await response.json())?.capabilities;
+    return Array.isArray(capabilities) ? capabilities.includes("vision") : null;
+  } catch {
+    return null;
+  }
 }
 
 /** The text of the earlier answers in a conversation, newest first, lower case and bounded. */
@@ -256,7 +276,13 @@ export function createChat({ getArviro, guard, version, log = () => {}, fetchImp
     // The source that keeps the conversations of this scope, when the model can search it.
     const kept = chosenSources.find((source) => source.id === config.chat.remember[scope])?.id;
     const useWeb = web === true && arviro.web.enabled;
-    const history = [{ role: "system", content: `${systemPrompt(config)}${kept ? `\n\n${rememberNote(kept)}` : ""}${useWeb ? `\n\n${webNote()}` : ""}${only ? `\n\n${sourcesNote(only)}` : ""}` }, ...cleanHistory(messages)];
+    const asked = cleanHistory(messages);
+    // A model that cannot see is not sent a photo: a question with one is answered with that, an earlier one is left out.
+    if (asked.some((message) => message.images) && await canSee(url, chosen, fetchImpl) === false) {
+      if (asked.at(-1).images) throw new UserInputError("This chat model cannot see photos. Ask in words, or choose a model that can see.");
+      for (const message of asked) delete message.images;
+    }
+    const history = [{ role: "system", content: `${systemPrompt(config)}${kept ? `\n\n${rememberNote(kept)}` : ""}${useWeb ? `\n\n${webNote()}` : ""}${only ? `\n\n${sourcesNote(only)}` : ""}` }, ...asked];
     // The date and time (and the owner's home place) go with the question, not with the system prompt: the system prompt
     // stays the same, so Ollama keeps the conversation before the question from one turn to the next.
     const question = history.findLast((message) => message.role === "user");

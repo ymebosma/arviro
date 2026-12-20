@@ -29,7 +29,79 @@ export const LABELS = Object.freeze({
   lookups: (count) => (count === 1 ? "1 lookup" : `${count} lookups`),
   token: "Enter the server token first.",
   failed: (status) => `The server answered ${status}.`,
+  photo: "Photo",
+  removePhoto: "Remove photo",
+  photos: (count) => (count === 1 ? "[photo]" : `[${count} photos]`),
+  photoFailed: "This photo could not be opened.",
 });
+
+// A photo for a question: drawn again in the browser at most this many pixels on its long side, as JPEG. Drawing it
+// again also leaves out what the camera wrote into the file besides the picture, such as the place it was taken.
+export const PHOTO_PIXELS = 1600;
+// Photos with one question, and photos of a conversation sent with a turn: those of the newest questions.
+export const MAX_PHOTOS = 3;
+
+/** A picture file as a JPEG data: URL of at most PHOTO_PIXELS on its long side. */
+export async function photoFromFile(file) {
+  const bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });
+  const scale = Math.min(1, PHOTO_PIXELS / Math.max(bitmap.width, bitmap.height));
+  const width = Math.max(1, Math.round(bitmap.width * scale));
+  const height = Math.max(1, Math.round(bitmap.height * scale));
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const context = canvas.getContext("2d");
+  // A transparent picture gets a white ground: JPEG has no transparency.
+  context.fillStyle = "#fff";
+  context.fillRect(0, 0, width, height);
+  context.drawImage(bitmap, 0, 0, width, height);
+  bitmap.close?.();
+  return canvas.toDataURL("image/jpeg", 0.85);
+}
+
+/**
+ * The photos chosen for the next question: `button` opens the file picker of `input` (on a phone also the camera),
+ * `strip` shows them, each with a button that removes it.
+ */
+export function createPhotoPicker({ button, input, strip, labels = {}, onError = () => {} }) {
+  const words = { ...LABELS, ...labels };
+  let photos = [];
+  const render = () => {
+    strip.replaceChildren(...photos.map((photo, index) => el("span", { class: "photochip" }, [
+      el("img", { src: photo, alt: words.photo }),
+      el("button", { type: "button", class: "secondary small", title: words.removePhoto, "aria-label": words.removePhoto, text: "×", onclick: () => { photos.splice(index, 1); render(); } }),
+    ])));
+    strip.classList.toggle("hidden", !photos.length);
+    button.disabled = photos.length >= MAX_PHOTOS;
+  };
+  button.addEventListener("click", () => input.click());
+  input.addEventListener("change", async () => {
+    const files = [...input.files].slice(0, MAX_PHOTOS - photos.length);
+    input.value = "";
+    for (const file of files) {
+      try { photos.push(await photoFromFile(file)); } catch { onError(words.photoFailed); }
+    }
+    render();
+  });
+  return {
+    get count() { return photos.length; },
+    /** The chosen photos, as data: URLs; the strip is emptied. */
+    take() { const taken = photos; photos = []; render(); return taken; },
+  };
+}
+
+/** The conversation as it is sent: the photos of the newest questions only, MAX_PHOTOS in all. */
+function withNewestPhotos(history) {
+  let left = MAX_PHOTOS;
+  return history.slice().reverse().map((message) => {
+    if (!message.images?.length) return message;
+    const images = message.images.slice(0, left);
+    left -= images.length;
+    if (images.length === message.images.length) return message;
+    const { images: dropped, ...rest } = message;
+    return images.length ? { ...rest, images } : { ...rest, photos: dropped.length };
+  }).reverse();
+}
 
 /** DOM nodes for the tree of parseMarkdown; the model's text only ever becomes text nodes. */
 function renderInline(parts) {
@@ -77,6 +149,16 @@ export function createChatView({ list, quiet = false, labels = {}, shown = (text
     return node;
   }
 
+  /** A question: its photos above its text, or, for a conversation kept without them, how many there were. */
+  function addQuestion(text, images = [], photos = 0) {
+    const node = addBubble("user");
+    if (images.length) node.append(el("div", { class: "photos" }, images.map((image) => el("img", { src: image, alt: words.photo }))));
+    else if (photos) node.append(el("div", { class: "photomark", text: words.photos(photos) }));
+    if (text) node.append(document.createTextNode(text));
+    node.scrollIntoView({ block: "end" });
+    return node;
+  }
+
   /** An assistant bubble shows its text as Markdown; the raw text is kept on the node. */
   function setAnswer(bubble, text) {
     bubble.dataset.raw = text;
@@ -114,28 +196,30 @@ export function createChatView({ list, quiet = false, labels = {}, shown = (text
     view.reset();
     view.documents = new Map(Object.entries(documents));
     for (const message of messages) {
-      if (message.role === "user") addBubble("user", message.content);
+      const photos = message.role === "user" && Number.isInteger(message.photos) && message.photos > 0 ? message.photos : 0;
+      if (message.role === "user") addQuestion(message.content, [], photos);
       else if (message.role === "assistant" && message.content) setAnswer(addBubble("assistant"), message.content);
       else continue;
-      view.history.push({ role: message.role, content: message.content });
+      view.history.push({ role: message.role, content: message.content, ...(photos ? { photos } : {}) });
     }
   };
 
   view.stop = () => controller?.abort();
 
   /**
-   * One turn: the user's text goes to `url` with the conversation, and the events that come back are shown.
+   * One turn: the user's text and photos go to `url` with the conversation, and the events that come back are shown.
    * @param {string} text
    * @param {object} request
    * @param {string} request.url
    * @param {() => object} [request.headers]  headers besides the content type (a token)
    * @param {(history: object[]) => object} request.body  the request body for a conversation
+   * @param {string[]} [images]  photos with the question, as data: URLs (createPhotoPicker)
    */
-  view.send = async (text, { url, headers = () => ({}), body }) => {
-    if (!text || view.busy) return;
-    view.history.push({ role: "user", content: text });
+  view.send = async (text, { url, headers = () => ({}), body }, images = []) => {
+    if ((!text && !images.length) || view.busy) return;
+    view.history.push({ role: "user", content: text, ...(images.length ? { images } : {}) });
     onChange(view.history);
-    addBubble("user", text);
+    addQuestion(text, images);
     view.busy = true;
     controller = new AbortController();
     const { signal } = controller;
@@ -238,7 +322,7 @@ export function createChatView({ list, quiet = false, labels = {}, shown = (text
       else if (event.type === "error") { addBubble("error", event.message); }
     };
     try {
-      const response = await fetch(url, { method: "POST", headers: { "content-type": "application/json", ...headers() }, body: JSON.stringify(body(view.history)), signal });
+      const response = await fetch(url, { method: "POST", headers: { "content-type": "application/json", ...headers() }, body: JSON.stringify(body(withNewestPhotos(view.history))), signal });
       if (response.status === 401) { onUnauthorized(); throw new Error(words.token); }
       if (!response.ok) {
         const answer = await response.json().catch(() => ({}));
