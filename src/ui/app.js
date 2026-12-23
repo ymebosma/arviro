@@ -1,5 +1,5 @@
 // The admin page. Talks to /admin/api/ (see src/admin.js); no framework, no external files.
-import { createChatView, el } from "./chatview.js";
+import { createChatView, createPhotoPicker, el } from "./chatview.js";
 
 const $ = (selector) => document.querySelector(selector);
 const state = { overview: null, token: sessionStorage.getItem("arviro-token") || "", polling: null, folder: null, lastCheck: null };
@@ -341,7 +341,7 @@ async function loadModels() {
 function sendChat() {
   const input = $("#chat-input");
   const text = input.value.trim();
-  if (!text || chat.view.busy) return;
+  if ((!text && !chat.photos.count) || chat.view.busy) return;
   const model = $("#chat-model").value;
   if (!model) return toast("Choose a model first.", true);
   localStorage.setItem("arviro-chat-model", model);
@@ -350,7 +350,7 @@ function sendChat() {
     url: "/admin/api/chat",
     headers: () => (state.token ? { authorization: `Bearer ${state.token}` } : {}),
     body: (messages) => ({ messages, model, web: $("#chat-web").checked }),
-  });
+  }, chat.photos.take());
 }
 
 /** What a tab asks the server for by itself, when it does not have it yet. */
@@ -381,6 +381,7 @@ function init() {
     onUnauthorized: () => $("#token-panel").classList.remove("hidden"),
   });
   $("#chat-stop").addEventListener("click", () => chat.view.stop());
+  chat.photos = createPhotoPicker({ button: $("#chat-photo"), input: $("#chat-photo-input"), strip: $("#chat-photos"), onError: (message) => toast(message, true) });
   // A new conversation starts without the web, like every conversation.
   $("#chat-new").addEventListener("click", () => { chat.view.reset(); $("#chat-web").checked = false; });
   $("#chat-model").addEventListener("change", () => localStorage.setItem("arviro-chat-model", $("#chat-model").value));

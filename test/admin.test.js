@@ -14,7 +14,7 @@ import { addFileDownload, addMapDownload, addZimDownload, homeRelative, readRawC
 import { createGuard } from "../src/guard.js";
 import { startHttpServer } from "../src/http.js";
 import { adviceFor, checkEnvironment, hasModel, isEmbeddingModel, recommendChatModel } from "../src/setup.js";
-import { makeFixture, startFakeDownloads, startFakeKiwixTools, WIKIPEDIA_BOOK, takeDateNote } from "./helpers.js";
+import { makeFixture, startFakeDownloads, startFakeKiwixTools, WIKIPEDIA_BOOK, takeDateNote, TINY_PNG } from "./helpers.js";
 
 const fixture = makeFixture();
 const remote = startFakeDownloads();
@@ -48,6 +48,17 @@ function startFakeOllama() {
   const unloads = [];
   const node = http.createServer((req, res) => {
     if (req.url === "/api/tags") { res.writeHead(200, { "content-type": "application/json" }); return res.end(JSON.stringify({ models: models.map((name) => ({ name })) })); }
+    // What a model can do: a "blind" model cannot see pictures.
+    if (req.url === "/api/show") {
+      let body = "";
+      req.on("data", (chunk) => { body += chunk; });
+      req.on("end", () => {
+        const { model } = JSON.parse(body);
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ capabilities: String(model).startsWith("blind") ? ["completion", "tools"] : ["completion", "tools", "vision"] }));
+      });
+      return;
+    }
     if (req.url === "/api/chat") {
       let body = "";
       req.on("data", (chunk) => { body += chunk; });
@@ -177,11 +188,11 @@ function startFakeOllama() {
           // Asked to check, it takes the figures out when they are named, and only then.
           const check = request.messages.find((message) => message.role === "user" && String(message.content).startsWith("(Note from Arviro, not the user: check your answer"));
           if (check) {
-            line({ role: "assistant", content: /"20 minutes", "15 °C" stand in none of them and not in the question\./.test(check.content) ? "Cool it for ten minutes (manuals/first-aid.md)." : "No figures were named." });
+            line({ role: "assistant", content: /"75 minutes", "68 °F" stand in none of them and not in the question\./.test(check.content) ? "Cool it for ten minutes (manuals/first-aid.md)." : "No figures were named." });
             return finish();
           }
           if (last.role === "user") return search(last.content);
-          line({ role: "assistant", content: "Cool it for 20 minutes with water of 15 °C, also for a child of 12 (manuals/first-aid.md)." });
+          line({ role: "assistant", content: "Cool it for 75 minutes with water of 68 °F, also for a child of 12 (manuals/first-aid.md)." });
           return finish();
         }
         // "dater" calculates once and then writes the date of the note behind the question and the result with a
@@ -192,7 +203,7 @@ function startFakeOllama() {
             return finish();
           }
           const date = /it is now \w+day (\d{1,2} \w+ \d{4}), (\d{2}:\d{2})/.exec(request.dateNote || "");
-          line({ role: "assistant", content: `Today is ${date?.[1]}, ${date?.[2]}. Each person gets 409,50 litres, and the water keeps for 55 days.` });
+          line({ role: "assistant", content: `Today is ${date?.[1]}, ${date?.[2]}. Each person gets 409,50 litres, and the water keeps for 88 days.` });
           return finish();
         }
         // A "slow" model thinks forever: the connection stays open until the client gives up.
@@ -752,6 +763,45 @@ test("the chat answers with the library tools through Ollama", async () => {
   writeConfig();
 });
 
+test("a photo goes to Ollama with its question, only to a model that can see, and only the newest few", async () => {
+  const other = await startServer({}, { chat: { url: ollama.url(), model: "chatty:latest" } });
+  const photo = `data:image/png;base64,${TINY_PNG}`;
+  const errorOf = (turn) => turn.events.find((event) => event.error || event.type === "error");
+  try {
+    ollama.chats.length = 0;
+    const seen = await chatTurn(other.url, { messages: [{ role: "user", content: "How do I treat this?", images: [photo] }] });
+    assert.equal(seen.status, 200);
+    assert.deepEqual(ollama.chats[0].messages.at(-1), { role: "user", content: "How do I treat this?", images: [TINY_PNG] });
+    // The tools are those of any question: a photo does not go into a tool.
+    assert.ok(!JSON.stringify(seen.events.filter((event) => event.type === "tool")).includes(TINY_PNG));
+
+    // Only the newest photos go along; a question with more than three is refused.
+    ollama.chats.length = 0;
+    const two = [`data:image/png;base64,${TINY_PNG}`, TINY_PNG];
+    await chatTurn(other.url, { messages: [
+      { role: "user", content: "first", images: two }, { role: "assistant", content: "An answer." },
+      { role: "user", content: "second", images: two }, { role: "assistant", content: "Another answer." },
+      { role: "user", content: "and now?" },
+    ] });
+    assert.deepEqual(ollama.chats[0].messages.slice(1).map((message) => message.images?.length ?? 0), [1, 0, 2, 0, 0]);
+    const many = await chatTurn(other.url, { messages: [{ role: "user", content: "these", images: [photo, photo, photo, photo] }] });
+    assert.match(errorOf(many).error || errorOf(many).message, /at most 3 photos/);
+    const broken = await chatTurn(other.url, { messages: [{ role: "user", content: "this", images: [Buffer.from("not a picture at all").toString("base64")] }] });
+    assert.match(errorOf(broken).error || errorOf(broken).message, /could not be read\. Send a JPEG, PNG, WebP or GIF picture/);
+
+    // A model that cannot see says so for a question with a photo, and gets an earlier photo left out.
+    ollama.chats.length = 0;
+    const blind = await chatTurn(other.url, { messages: [{ role: "user", content: "How do I treat this?", images: [photo] }], model: "blind" });
+    assert.match(errorOf(blind).error || errorOf(blind).message, /cannot see photos/);
+    assert.equal(ollama.chats.length, 0);
+    const later = await chatTurn(other.url, { messages: [{ role: "user", content: "this?", images: [photo] }, { role: "assistant", content: "An answer." }, { role: "user", content: "How long should I cool a burn?" }], model: "blind" });
+    assert.equal(later.status, 200);
+    assert.ok(ollama.chats.length > 0 && ollama.chats.every((request) => request.messages.every((message) => !message.images)));
+  } finally {
+    await other.close();
+  }
+});
+
 test("a model that thinks for too long is cut off, and thinking can be switched off", async () => {
   const other = await startServer({}, { chat: { url: ollama.url(), model: "chatty:latest", think: false, numPredict: 1024, timeoutSeconds: 1 } });
   try {
@@ -857,12 +907,12 @@ test("the chat helps small models: a last round without tools, a second try, a t
 
     // Figures that no lookup showed and the user did not give are counted for `arviro eval`; the answer stays as it is.
     const counter = await chatTurn(other.url, { messages: [{ role: "user", content: "How long should I cool a burn of a child of 12?" }], model: "counter" });
-    assert.deepEqual(counter.events.find((event) => event.type === "turn").figures, ["20 minutes", "15 °C"]);
+    assert.deepEqual(counter.events.find((event) => event.type === "turn").figures, ["75 minutes", "68 °F"]);
     assert.doesNotMatch(answerOf(counter.events), /Arviro/);
     // The date and time behind the question and a calculated result count as shown, in any spelling.
     const dater = await chatTurn(other.url, { messages: [{ role: "user", content: "How much water per person?" }], model: "dater" });
     assert.match(answerOf(dater.events), /^Today is \d{1,2} \w+ \d{4}, \d{2}:\d{2}\. Each person gets 409,50 litres/);
-    assert.deepEqual(dater.events.find((event) => event.type === "turn").figures, ["55 days"]);
+    assert.deepEqual(dater.events.find((event) => event.type === "turn").figures, ["88 days"]);
     // A turn whose lookups ran out says so.
     assert.equal(searcher.events.find((event) => event.type === "turn").ranOut, true);
   } finally {
@@ -914,9 +964,9 @@ test("the check round: the model compares its answer with what it found, and the
     ollama.chats.length = 0;
     const counted = await ask(always.url, "counter", "How long should I cool a burn of a child of 12?");
     assert.equal(answerOf(counted.events), "Cool it for ten minutes (manuals/first-aid.md).");
-    assert.match(counted.events.find((event) => event.type === "note").text, /asked to check its answer.* Numbers that no lookup showed were pointed out: 20 minutes, 15 °C\.$/);
+    assert.match(counted.events.find((event) => event.type === "note").text, /asked to check its answer.* Numbers that no lookup showed were pointed out: 75 minutes, 68 °F\.$/);
     const request = ollama.chats.at(-1).messages.find(isCheck).content;
-    assert.match(request, /do not mention this check\.\) \(Arviro compared the numbers in your answer with the passages you got: "20 minutes", "15 °C" stand in none of them and not in the question\. Look them up once more and give a number as a passage states it\. A number you worked out yourself from numbers in a passage can stay when you say that you worked it out; leave out a number that comes from neither\.\)$/);
+    assert.match(request, /do not mention this check\.\) \(Arviro compared the numbers in your answer with the passages you got: "75 minutes", "68 °F" stand in none of them and not in the question\. Look them up once more and give a number as a passage states it\. A number you worked out yourself from numbers in a passage can stay when you say that you worked it out; leave out a number that comes from neither\.\)$/);
     assert.deepEqual(turnOf(counted.events).figures, []);
     assert.equal(turnOf(counted.events).checkChanged, true);
     // The same answer again: checked, not changed.

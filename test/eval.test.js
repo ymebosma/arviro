@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import test, { after } from "node:test";
 import { fileURLToPath } from "node:url";
+import { TINY_PNG } from "./helpers.js";
 import { askedInstead, asksBack, evalSettings, factsIn, formatRow, formatSettings, formatSummary, loadEvalQuestions, madeProblem, saveEval, saysNotFound, spread, summarize } from "../src/eval.js";
 
 const folder = fs.mkdtempSync(path.join(os.tmpdir(), "arviro-eval-test-"));
@@ -28,6 +29,18 @@ test("eval questions are read and checked", () => {
   // The example in the repository is valid.
   const example = fileURLToPath(new URL("../examples/eval.example.json", import.meta.url));
   assert.ok(loadEvalQuestions(example).length >= 5);
+});
+
+test("a question can bring a photo, read from a file beside the questions", () => {
+  fs.mkdirSync(path.join(folder, "photos"), { recursive: true });
+  fs.writeFileSync(path.join(folder, "photos", "red.png"), Buffer.from(TINY_PNG, "base64"));
+  fs.writeFileSync(path.join(folder, "photos", "note.txt"), "not a picture");
+  const [photo, plain] = loadEvalQuestions(write("photo.json", [{ question: "How do I treat this wound?", image: "photos/red.png" }, "No photo?"]));
+  assert.deepEqual(photo.images, [TINY_PNG]);
+  assert.equal(plain.images, undefined);
+  assert.throws(() => loadEvalQuestions(write("nophoto.json", [{ question: "This?", image: "photos/missing.png" }])), /question 1: cannot read the image photos\/missing\.png: ENOENT/);
+  assert.throws(() => loadEvalQuestions(write("text.json", [{ question: "This?", image: "photos/note.txt" }])), /question 1: photos\/note\.txt is not a JPEG, PNG, WebP or GIF picture/);
+  assert.throws(() => loadEvalQuestions(write("many.json", [{ question: "These?", image: Array(4).fill("photos/red.png") }])), /at most 3 images/);
 });
 
 test("a question can name the place of its answer and other wordings, for --places", () => {

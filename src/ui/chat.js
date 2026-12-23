@@ -1,7 +1,7 @@
 // The chat page: the chat alone, for any device that can reach the server (see src/chatpage.js).
 // The addresses are relative, so the same page serves /chat/ (all sources) and /public/chat/ (public sources).
 // Earlier conversations are kept in this browser only; the server gets a conversation when a question is sent.
-import { createChatView, el, LABELS } from "./chatview.js";
+import { createChatView, createPhotoPicker, el, LABELS } from "./chatview.js";
 
 const $ = (selector) => document.querySelector(selector);
 const STORE = `arviro-conversations:${location.pathname}`;
@@ -25,7 +25,7 @@ const TEXTS = {
     unlisted: (address) => `Questions cannot be asked from this address yet. The owner adds "${address}" to server.allowedHosts in the configuration of Arviro.`,
     hello: (name) => `Ask a question; ${name} looks it up in the library.`,
     web: "Also search the internet", webNote: "The questions of this conversation also go to a search service on the internet.",
-    sources: "Sources", allSources: "All sources", kinds: { documents: "Documents", book: "Books and encyclopedias", map: "Maps" },
+    sources: "Sources", allSources: "All sources", kinds: { documents: "Documents", book: "Books and encyclopedias", map: "Maps" }, photo: "Photo",
     sourcesAll: (name) => `${name} searches all sources.`, sourcesSome: (name, count, total) => `${name} searches only the ${count} ticked ${count === 1 ? "source" : "sources"} of ${total}, in this conversation.`, sourcesNone: "Tick at least one source.", sourcesButton: (count, total) => (count < total ? `Sources: ${count} of ${total}` : "Sources: all"),
     labels: {},
   },
@@ -35,7 +35,7 @@ const TEXTS = {
     unlisted: (address) => `Vanaf dit adres kunnen nog geen vragen worden gesteld. De eigenaar zet "${address}" in server.allowedHosts in de configuratie van Arviro.`,
     hello: (name) => `Stel een vraag; ${name} zoekt het op in de bibliotheek.`,
     web: "Ook op internet zoeken", webNote: "De vragen van dit gesprek gaan ook naar een zoekdienst op internet.",
-    sources: "Bronnen", allSources: "Alle bronnen", kinds: { documents: "Documenten", book: "Boeken en encyclopedieën", map: "Kaarten" },
+    sources: "Bronnen", allSources: "Alle bronnen", kinds: { documents: "Documenten", book: "Boeken en encyclopedieën", map: "Kaarten" }, photo: "Foto",
     sourcesAll: (name) => `${name} zoekt in alle bronnen.`, sourcesSome: (name, count, total) => `${name} zoekt in dit gesprek alleen in de ${count} aangevinkte ${count === 1 ? "bron" : "bronnen"} van de ${total}.`, sourcesNone: "Vink minstens één bron aan.", sourcesButton: (count, total) => (count < total ? `Bronnen: ${count} van ${total}` : "Bronnen: alle"),
     labels: {
       thinking: "Denkt na…", thought: "Nagedacht", working: "Bezig…", stopped: "[gestopt]",
@@ -44,6 +44,7 @@ const TEXTS = {
       calculated: (expression, zone) => [expression ? `Uitgerekend: ${expression}` : "", zone ? `De tijd opgezocht in ${zone}` : ""].filter(Boolean).join("; "),
       readList: "Gelezen", noLookup: "Bij dit antwoord is niets opgezocht in de bibliotheek.", lookups: (count) => `${count} keer opgezocht`,
       token: "Voer eerst het token van de server in.", failed: (status) => `De server antwoordde ${status}.`,
+      photo: "Foto", removePhoto: "Foto weghalen", photos: (count) => (count === 1 ? "[foto]" : `[${count} foto's]`), photoFailed: "Deze foto kon niet worden geopend.",
     },
   },
   de: {
@@ -52,7 +53,7 @@ const TEXTS = {
     unlisted: (address) => `Von dieser Adresse aus können noch keine Fragen gestellt werden. Der Besitzer trägt "${address}" in server.allowedHosts in der Konfiguration von Arviro ein.`,
     hello: (name) => `Stelle eine Frage; ${name} schlägt in der Bibliothek nach.`,
     web: "Auch im Internet suchen", webNote: "Die Fragen dieses Gesprächs gehen auch an einen Suchdienst im Internet.",
-    sources: "Quellen", allSources: "Alle Quellen", kinds: { documents: "Dokumente", book: "Bücher und Enzyklopädien", map: "Karten" },
+    sources: "Quellen", allSources: "Alle Quellen", kinds: { documents: "Dokumente", book: "Bücher und Enzyklopädien", map: "Karten" }, photo: "Foto",
     sourcesAll: (name) => `${name} sucht in allen Quellen.`, sourcesSome: (name, count, total) => `${name} sucht in diesem Gespräch nur in ${count === 1 ? "der einen angekreuzten Quelle" : `den ${count} angekreuzten Quellen`} von ${total}.`, sourcesNone: "Kreuze mindestens eine Quelle an.", sourcesButton: (count, total) => (count < total ? `Quellen: ${count} von ${total}` : "Quellen: alle"),
     labels: {
       thinking: "Denkt nach…", thought: "Nachgedacht", working: "Arbeitet…", stopped: "[gestoppt]",
@@ -61,6 +62,7 @@ const TEXTS = {
       calculated: (expression, zone) => [expression ? `Berechnet: ${expression}` : "", zone ? `Die Uhrzeit in ${zone} nachgesehen` : ""].filter(Boolean).join("; "),
       readList: "Gelesen", noLookup: "Für diese Antwort wurde nichts in der Bibliothek nachgeschlagen.", lookups: (count) => `${count} Mal nachgeschlagen`,
       token: "Gib zuerst das Token des Servers ein.", failed: (status) => `Der Server antwortete mit ${status}.`,
+      photo: "Foto", removePhoto: "Foto entfernen", photos: (count) => (count === 1 ? "[Foto]" : `[${count} Fotos]`), photoFailed: "Dieses Foto ließ sich nicht öffnen.",
     },
   },
   fr: {
@@ -69,7 +71,7 @@ const TEXTS = {
     unlisted: (address) => `Il n'est pas encore possible de poser des questions depuis cette adresse. Le propriétaire ajoute « ${address} » à server.allowedHosts dans la configuration d'Arviro.`,
     hello: (name) => `Posez une question ; ${name} cherche dans la bibliothèque.`,
     web: "Chercher aussi sur Internet", webNote: "Les questions de cette conversation sont aussi envoyées à un service de recherche sur Internet.",
-    sources: "Sources", allSources: "Toutes les sources", kinds: { documents: "Documents", book: "Livres et encyclopédies", map: "Cartes" },
+    sources: "Sources", allSources: "Toutes les sources", kinds: { documents: "Documents", book: "Livres et encyclopédies", map: "Cartes" }, photo: "Photo",
     sourcesAll: (name) => `${name} cherche dans toutes les sources.`, sourcesSome: (name, count, total) => `Dans cette conversation, ${name} ne cherche que dans ${count === 1 ? "la source cochée" : `les ${count} sources cochées`} sur ${total}.`, sourcesNone: "Cochez au moins une source.", sourcesButton: (count, total) => (count < total ? `Sources : ${count} sur ${total}` : "Sources : toutes"),
     labels: {
       thinking: "Réflexion…", thought: "Réflexion terminée", working: "En cours…", stopped: "[arrêté]",
@@ -78,6 +80,7 @@ const TEXTS = {
       calculated: (expression, zone) => [expression ? `Calcul : ${expression}` : "", zone ? `Heure consultée pour ${zone}` : ""].filter(Boolean).join(" ; "),
       readList: "Lu", noLookup: "Rien n'a été cherché dans la bibliothèque pour cette réponse.", lookups: (count) => (count === 1 ? "1 recherche" : `${count} recherches`),
       token: "Saisissez d'abord le jeton du serveur.", failed: (status) => `Le serveur a répondu ${status}.`,
+      photo: "Photo", removePhoto: "Retirer la photo", photos: (count) => (count === 1 ? "[photo]" : `[${count} photos]`), photoFailed: "Impossible d'ouvrir cette photo.",
     },
   },
 };
@@ -109,13 +112,16 @@ function saveConversations() {
 
 /** The conversation on the page, kept under its first question as a title. */
 function remember(history) {
-  const messages = history.filter((message) => (message.role === "user" || message.role === "assistant") && message.content).map((message) => ({ role: message.role, content: message.content }));
+  // A photo is not kept on the device: it would soon fill the browser's storage. The question says how many it had.
+  const photosOf = (message) => (message.role === "user" ? message.images?.length || message.photos || 0 : 0);
+  const messages = history.filter((message) => (message.role === "user" || message.role === "assistant") && (message.content || photosOf(message)))
+    .map((message) => ({ role: message.role, content: message.content || "", ...(photosOf(message) ? { photos: photosOf(message) } : {}) }));
   if (!messages.length) return;
   if (!state.current) {
     state.current = { id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, title: "", updated: 0, messages: [] };
     state.conversations.push(state.current);
   }
-  const first = messages.find((message) => message.role === "user")?.content.replace(/\s+/g, " ").trim() || "";
+  const first = messages.find((message) => message.role === "user")?.content.replace(/\s+/g, " ").trim() || labels.photos(1);
   state.current.title = first.length > TITLE_CHARS ? `${first.slice(0, TITLE_CHARS)}…` : first;
   state.current.updated = Date.now();
   state.current.messages = messages;
@@ -213,6 +219,7 @@ const view = createChatView({
 });
 
 const headers = () => (state.token ? { authorization: `Bearer ${state.token}` } : {});
+const photos = createPhotoPicker({ button: $("#photo"), input: $("#photo-input"), strip: $("#photos"), labels, onError: (message) => showHello(message) });
 
 /** The assistant's name, and whether the chat can answer; a server with a token asks for it here. */
 async function loadInfo() {
@@ -240,13 +247,13 @@ async function loadInfo() {
 function send() {
   const input = $("#input");
   const text = input.value.trim();
-  if (!text || view.busy) return;
+  if ((!text && !photos.count) || view.busy) return;
   input.value = "";
   $("#hello").classList.add("hidden");
   // With every source ticked nothing is said about sources: the conversation is not limited.
   const chosen = chosenSources();
   const limited = chosen.length < state.sources.length;
-  view.send(text, { url: "api/chat", headers, body: (messages) => ({ messages, web: state.web && $("#web").checked, ...(limited ? { sources: chosen } : {}) }) });
+  view.send(text, { url: "api/chat", headers, body: (messages) => ({ messages, web: state.web && $("#web").checked, ...(limited ? { sources: chosen } : {}) }) }, photos.take());
 }
 
 /** The ids of the ticked sources. */

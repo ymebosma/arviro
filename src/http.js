@@ -14,8 +14,8 @@ import { createMcpServer, SERVER_NAME } from "./mcp.js";
 import { ServiceError, UserInputError } from "./text.js";
 
 const MAX_BODY_BYTES = 1024 * 1024;
-// A chat app sends the whole conversation with every request.
-const MAX_CHAT_BODY_BYTES = 8 * 1024 * 1024;
+// A chat app sends the whole conversation with every request, with its photos (src/images.js).
+const MAX_CHAT_BODY_BYTES = 32 * 1024 * 1024;
 const LOOPBACK = new Set(["127.0.0.1", "::1", "localhost"]);
 const LOOPBACK_ADDRESSES = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
 
@@ -127,7 +127,7 @@ export function startHttpServer(arviro, { guard, version, log = () => {}, admin:
     if (req.method === "POST") {
       // A browser can only send JSON cross-site after a CORS preflight, which this server never answers.
       if (!String(req.headers["content-type"] || "").startsWith("application/json")) return send(res, 415, { error: "Send JSON." });
-      try { body = await readJson(req); } catch (error) { return send(res, 400, { error: `Invalid request body: ${error.message}` }); }
+      try { body = await readJson(req, route === "chat" ? MAX_CHAT_BODY_BYTES : MAX_BODY_BYTES); } catch (error) { return send(res, 400, { error: `Invalid request body: ${error.message}` }); }
     } else if (req.method !== "GET") {
       return send(res, 405, { error: "Method not allowed." }, { allow: "GET, POST" });
     }

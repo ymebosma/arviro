@@ -34,7 +34,10 @@
     <span id="web-note" class="muted hidden" data-text="webNote">The questions of this conversation also go to a search service on the internet.</span>
   </div>
 
+  <div id="photos" class="photostrip hidden"></div>
   <form id="form" class="row composer">
+    <button type="button" id="photo" class="secondary" data-text="photo" title="Photo">Photo</button>
+    <input type="file" id="photo-input" accept="image/*" multiple hidden>
     <textarea id="input" rows="2" class="grow" data-placeholder="ask" placeholder="Ask something about the library…"></textarea>
     <button type="submit" id="send" data-text="send">Send</button>
     <button type="button" id="stop" class="secondary hidden" data-text="stop">Stop</button>

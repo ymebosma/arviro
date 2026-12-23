@@ -11,7 +11,7 @@ import { runEval } from "../src/eval.js";
 import { createGuard } from "../src/guard.js";
 import { startHttpServer } from "../src/http.js";
 import { buildIndex } from "../src/indexer.js";
-import { fixtureConfig, makeFixture, takeDateNote } from "./helpers.js";
+import { fixtureConfig, makeFixture, takeDateNote, TINY_PNG } from "./helpers.js";
 
 const fixture = makeFixture();
 const memoryDir = path.join(fixture.root, "memory");
@@ -141,6 +141,26 @@ test("a turn is saved as a document, and the next turn of the conversation goes 
   // The first turn keeps the time it was saved with.
   assert.ok(grown.startsWith(saved.slice(0, saved.indexOf("## Answer") + 30)));
   assert.match(grown, /## Question \([^)]+\)\n\nAnd the lamp\?\n\n## Answer \([^)]+\)\n\nThe lamp uses 9 W\.\n$/);
+  await memory.settled();
+});
+
+test("a photo is not saved: the question says that one came with it, and the conversation goes on without it", async () => {
+  empty(memoryDir, sharedDir);
+  const { memory, turn } = memoryFor(configWith({ all: "memory" }));
+  turn([{ role: "user", content: "How do I treat this wound?", images: [TINY_PNG] }], "Rinse it with clean water.");
+  const [name] = documents(memoryDir);
+  const saved = text(memoryDir, name);
+  assert.match(saved, /## Question \([^)]+\)\n\n\[photo\]\n\nHow do I treat this wound\?\n\n## Answer/);
+  // Nothing of the picture, in the document or in the hidden state.
+  const state = fs.readdirSync(path.join(memoryDir, STATE_DIR)).map((file) => fs.readFileSync(path.join(memoryDir, STATE_DIR, file), "utf8")).join("");
+  assert.ok(!saved.includes(TINY_PNG.slice(0, 40)) && !state.includes(TINY_PNG.slice(0, 40)));
+  // The page keeps no photo of an earlier conversation: sent again without it, it is still the same conversation.
+  turn([user("How do I treat this wound?"), assistant("Rinse it with clean water."), user("For how long?")], "For five minutes.");
+  assert.deepEqual(documents(memoryDir), [name]);
+  // A photo without words.
+  turn([{ role: "user", content: "", images: [TINY_PNG] }], "That is a splinter.");
+  assert.equal(documents(memoryDir).length, 2);
+  assert.ok(documents(memoryDir).some((file) => /\[photo\]\n\n## Answer[^\n]*\n\nThat is a splinter\./.test(text(memoryDir, file))));
   await memory.settled();
 });
 

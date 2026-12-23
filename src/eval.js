@@ -7,6 +7,7 @@ import path from "node:path";
 import { saysNotFound } from "./answers.js";
 import { createChat, outsideCode, unloadModel } from "./chat.js";
 import { ConfigError } from "./config.js";
+import { cleanImage, MAX_IMAGE_BYTES, MAX_IMAGES } from "./images.js";
 import { normalizeComparable } from "./text.js";
 import { WEB_SOURCE } from "./web.js";
 
@@ -15,10 +16,27 @@ export { saysNotFound };
 const MAX_QUESTIONS = 500;
 /**
  * The questions of an eval file: { questions: [...] } or a plain list. Each question is
- * { question, source?: id or [ids], facts?: [[alternatives], ...], expect?: "answer" | "not-found" | "make" }.
+ * { question, source?: id or [ids], facts?: [[alternatives], ...], expect?: "answer" | "not-found" | "make", image?: file or [files] }.
  * "make" is a request to make something in code (a page, a script, a drawing); see `madeProblem`.
+ * `image` is a photo that goes with the question (JPEG, PNG, WebP or GIF), relative to the questions file.
  * A source matches when a searched source id equals it or starts with it ("wikipedia" matches "wikipedia_nl_all").
  */
+/** A photo of a question: the file, relative to the questions file, as base64. */
+function photoFrom(given, questionsFile, label) {
+  if (typeof given !== "string" || !given.trim()) throw new ConfigError(`${label}: "image" is the path of a picture file, or a list of them.`);
+  const file = path.resolve(path.dirname(questionsFile), given);
+  let data;
+  try {
+    if (fs.statSync(file).size > MAX_IMAGE_BYTES) throw new ConfigError(`${label}: the image ${given} is larger than ${MAX_IMAGE_BYTES / 1024 / 1024} MB.`);
+    data = fs.readFileSync(file).toString("base64");
+  } catch (error) {
+    if (error instanceof ConfigError) throw error;
+    throw new ConfigError(`${label}: cannot read the image ${given}: ${error.code || error.message}`);
+  }
+  try { return cleanImage(data); }
+  catch { throw new ConfigError(`${label}: ${given} is not a JPEG, PNG, WebP or GIF picture.`); }
+}
+
 export function loadEvalQuestions(file) {
   let raw;
   try { raw = JSON.parse(fs.readFileSync(file, "utf8")); }
@@ -46,7 +64,9 @@ export function loadEvalQuestions(file) {
       return { source, path: document, ...(page != null ? { page } : { line }) };
     });
     const words = (item.words ?? []).map(String).filter((wording) => wording.trim().length >= 2);
-    return { question: item.question.trim(), sources, facts, expect, ...(item.note ? { note: String(item.note) } : {}), ...(places.length ? { places } : {}), ...(words.length ? { words } : {}) };
+    const images = (item.image == null ? [] : Array.isArray(item.image) ? item.image : [item.image]).map((given) => photoFrom(given, file, label));
+    if (images.length > MAX_IMAGES) throw new ConfigError(`${label}: at most ${MAX_IMAGES} images.`);
+    return { question: item.question.trim(), sources, facts, expect, ...(item.note ? { note: String(item.note) } : {}), ...(places.length ? { places } : {}), ...(words.length ? { words } : {}), ...(images.length ? { images } : {}) };
   });
 }
 
@@ -374,7 +394,7 @@ async function askOne(chat, model, item, sessionKey, web = false) {
   // The web pages that were read, each counted once however many parts of it were read.
   const webPages = new Set();
   try {
-    for await (const event of chat.run({ messages: [{ role: "user", content: item.question }], model, sessionKey, web })) {
+    for await (const event of chat.run({ messages: [{ role: "user", content: item.question, ...(item.images ? { images: item.images } : {}) }], model, sessionKey, web })) {
       if (event.type === "tool" && event.name === "search_library") {
         row.searched.push(String(event.args?.source || ""));
         if (web && event.args?.source === WEB_SOURCE) row.webSearches += 1;

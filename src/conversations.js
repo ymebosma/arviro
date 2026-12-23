@@ -16,6 +16,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { createEmbedder } from "./embeddings.js";
+import { withPhotoMark } from "./images.js";
 import { buildIndex } from "./indexer.js";
 import { normalizeComparable } from "./text.js";
 
@@ -58,7 +59,9 @@ export function turnsOf(messages) {
   let asked = [];
   for (const message of messages) {
     if (!message || typeof message !== "object") continue;
-    const content = typeof message.content === "string" ? message.content : "";
+    const text = typeof message.content === "string" ? message.content : "";
+    // A photo is not saved: the question says that one came with it (src/images.js).
+    const content = message.role === "user" ? withPhotoMark(text, Array.isArray(message.images) ? message.images.length : 0) : text;
     if (!content.trim()) continue;
     if (message.role === "user") asked.push(content);
     else if (message.role === "assistant" && !message.tool_calls?.length && asked.length) {

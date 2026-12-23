@@ -141,9 +141,12 @@
             <button id="chat-new" class="secondary" type="button">New chat</button>
           </span>
         </div>
-        <p class="muted" id="chat-note">The model runs in Ollama on this computer and uses the same two tools a chat app gets. Nothing leaves this computer.</p>
+        <p class="muted" id="chat-note">The model runs in Ollama on this computer and uses the same tools a chat app gets. Nothing leaves this computer.</p>
         <div id="chat-messages"></div>
+        <div id="chat-photos" class="photostrip hidden"></div>
         <form id="chat-form" class="row">
+          <button type="button" id="chat-photo" class="secondary" title="A photo with the question, for a model that can see">Photo</button>
+          <input type="file" id="chat-photo-input" accept="image/*" multiple hidden>
           <textarea id="chat-input" rows="2" placeholder="Ask something about your library… (Enter sends, Shift+Enter is a new line)" class="grow"></textarea>
           <button type="submit" id="chat-send">Send</button>
           <button type="button" id="chat-stop" class="secondary hidden">Stop</button>
