@@ -288,13 +288,23 @@ test("checkCitations: a question to the reader that closes the sources line is n
   assert.deepEqual(checkCitations("Sluit hem aan.\n\nBron: Example-shop-gids hierboven. Wil je dat ik ook de officiële documentatie erbij zoek?", ledger), []);
   assert.deepEqual(checkCitations("Connect it.\n\nSource: the Example Shop guide above. Shall I look for the official documentation too? Or is this enough?", ledger), []);
   assert.deepEqual(checkCitations("Connect it.\n\nSources: Shall I look it up?", ledger), []);
+  // An offer closes the line just as a question does (measured: "die kan ik er zo uitlichten als je wil" was pointed out).
+  assert.deepEqual(checkCitations("Meng het deeg.\n\nBron: wikibooks, `/kiwix/content/wikibooks/Cookbook:Bread` (regels 7–41). Er staan nog twee varianten in; die kan ik er zo uitlichten als je wil.", ledger), []);
+  assert.deepEqual(checkCitations("Connect it.\n\nSource: the Example Shop guide above. I can look up the official manual too, if you like. Or shall I stop here?", ledger), []);
+  assert.deepEqual(checkCitations("Sluit hem aan.\n\nBronnen:\n- Example-shop-gids\n- De rest zoek ik graag op, laat maar weten.", ledger), []);
+  assert.deepEqual(checkCitations("Connect it.\n\nSource: Imaginary Handbook. I can read more of it if you want.", ledger), ["Imaginary Handbook. I can read more of it if you want"]);
+  // A title that only ends in such words is still a title.
+  assert.deepEqual(checkCitations("Connect it.\n\nSource: Do What You Want", ledger), ["Do What You Want"]);
   // What stands before the question is still judged, and another site is still pointed out.
   assert.deepEqual(checkCitations("Connect it.\n\nSource: Imaginary Handbook. Shall I look for more?", ledger), ["Imaginary Handbook. Shall I look for more?"]);
   assert.deepEqual(checkCitations("Connect it.\n\nSource: the Other Shop guide above", ledger), ["the Other Shop guide above"]);
   const questions = `Sources: ${"Is it? ".repeat(60_000)}`;
   const started = Date.now();
   checkCitations(questions, ledger);
-  assert.ok(Date.now() - started < 1000);
+  // Very many offers, and one long sentence that is none: each sentence is looked at once.
+  checkCitations(`Sources: ${"I can, if you like. ".repeat(30_000)}`, ledger);
+  checkCitations(`Sources: Handbook ${"word ".repeat(100_000)}`, ledger);
+  assert.ok(Date.now() - started < 1500);
 });
 
 test("the ledger knows the page that a redirect led to: an answer cites the page it was shown", () => {

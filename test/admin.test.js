@@ -206,6 +206,16 @@ function startFakeOllama() {
           line({ role: "assistant", content: `Today is ${date?.[1]}, ${date?.[2]}. Each person gets 409,50 litres, and the water keeps for 88 days.` });
           return finish();
         }
+        // "repeater" searches, then writes a sentence and one word over and over; "repeat-checker" answers well and
+        // repeats itself only in the check round.
+        if (request.model === "repeater" || request.model === "repeat-checker") {
+          const checking = request.messages.some((message) => message.role === "user" && String(message.content).startsWith("(Note from Arviro, not the user: check your answer"));
+          if (last.role === "user" && !checking) return search(last.content);
+          if (request.model === "repeat-checker" && !checking) { line({ role: "assistant", content: "Cool a burn for ten minutes (manuals/first-aid.md)." }); return finish(); }
+          line({ role: "assistant", content: "Boil the water first. " });
+          for (let index = 0; index < 200; index += 1) line({ role: "assistant", content: "水" });
+          return finish();
+        }
         // A "slow" model thinks forever: the connection stays open until the client gives up.
         if (request.model === "slow") return line({ role: "assistant", content: "", thinking: "Hmm" });
         // A "looping" model thinks until num_predict cuts it off, without any answer.
@@ -909,6 +919,12 @@ test("the chat helps small models: a last round without tools, a second try, a t
     const counter = await chatTurn(other.url, { messages: [{ role: "user", content: "How long should I cool a burn of a child of 12?" }], model: "counter" });
     assert.deepEqual(counter.events.find((event) => event.type === "turn").figures, ["75 minutes", "68 °F"]);
     assert.doesNotMatch(answerOf(counter.events), /Arviro/);
+    // A model that keeps writing the same word is stopped: the answer is what it wrote before that, with a word on why.
+    const repeater = await chatTurn(other.url, { messages: [{ role: "user", content: "How do I make water safe?" }], model: "repeater" });
+    assert.equal(answerOf(repeater.events), "Boil the water first.\n\n[The answer was stopped: the model kept writing the same words over and over.]");
+    assert.equal(repeater.events.find((event) => event.type === "turn").repeatStopped, 1);
+    assert.ok(repeater.events.some((event) => event.type === "note" && /kept writing the same words over and over; the round was stopped/.test(event.text)));
+    assert.ok(repeater.events.filter((event) => event.type === "token" && event.text === "水").length < 40, "stopped soon, not at the end of the stream");
     // The date and time behind the question and a calculated result count as shown, in any spelling.
     const dater = await chatTurn(other.url, { messages: [{ role: "user", content: "How much water per person?" }], model: "dater" });
     assert.match(answerOf(dater.events), /^Today is \d{1,2} \w+ \d{4}, \d{2}:\d{2}\. Each person gets 409,50 litres/);
@@ -969,6 +985,10 @@ test("the check round: the model compares its answer with what it found, and the
     assert.match(request, /do not mention this check\.\) \(Arviro compared the numbers in your answer with the passages you got: "75 minutes", "68 °F" stand in none of them and not in the question\. Look them up once more and give a number as a passage states it\. A number you worked out yourself from numbers in a passage can stay when you say that you worked it out; leave out a number that comes from neither\.\)$/);
     assert.deepEqual(turnOf(counted.events).figures, []);
     assert.equal(turnOf(counted.events).checkChanged, true);
+    // A check that keeps writing the same word is set aside: the first answer stands.
+    const looping = await ask(always.url, "repeat-checker");
+    assert.equal(answerOf(looping.events), "Cool a burn for ten minutes (manuals/first-aid.md).");
+    assert.deepEqual([turnOf(looping.events).checkSetAside, turnOf(looping.events).repeatStopped], [true, 1]);
     // The same answer again: checked, not changed.
     ollama.chats.length = 0;
     const right = await ask(always.url, "checker-right");

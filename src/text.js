@@ -324,3 +324,53 @@ export function normalizePathPrefix(value) {
   }
   return prefix;
 }
+
+// A model's answer that keeps repeating one short piece ("你好你好你好…", "and the and the …") until its room is used
+// up: a piece of at most this many characters, this many times in a row. A piece without a letter or a digit is a
+// table rule, a dotted line or a row of marks, and one inside a code block can be the code; neither counts.
+const REPEAT_UNIT_CHARS = 20;
+const REPEAT_TIMES = 30;
+const HAS_WORD_CHARACTER = /[\p{L}\p{N}]/u;
+
+/**
+ * Watches streamed text for a repetition. `push(text)` adds the next part and returns the repeated piece once the
+ * text ends with it REPEAT_TIMES times in a row, else null. Constant work per character: for each length of a piece,
+ * the number of characters in a row that equal the one that many characters before them.
+ */
+export function createRepeatWatch({ unitChars = REPEAT_UNIT_CHARS, times = REPEAT_TIMES } = {}) {
+  const recent = [];
+  const runs = new Array(unitChars + 1).fill(0);
+  let backticks = 0;
+  let inCode = false;
+  return {
+    push(text) {
+      for (const character of String(text ?? "")) {
+        backticks = character === "`" ? backticks + 1 : 0;
+        if (backticks === 3) inCode = !inCode;
+        recent.push(character);
+        if (recent.length > unitChars + 1) recent.shift();
+        const at = recent.length - 1;
+        for (let length = 1; length <= unitChars; length += 1) {
+          runs[length] = at >= length && recent[at - length] === character ? runs[length] + 1 : 0;
+          if (inCode || runs[length] < length * (times - 1)) continue;
+          const unit = recent.slice(at - length + 1).join("");
+          if (HAS_WORD_CHARACTER.test(unit)) return unit;
+        }
+      }
+      return null;
+    },
+  };
+}
+
+/**
+ * The text without the repetition it ends with: the copies of `unit` (as `createRepeatWatch` gave it, so the text ends
+ * with it), and the end of one more copy where the repetition began in the middle of the piece.
+ */
+export function withoutRepeat(text, unit) {
+  let end = text.length;
+  while (end >= unit.length && text.startsWith(unit, end - unit.length)) end -= unit.length;
+  for (let length = unit.length - 1; length > 0; length -= 1) {
+    if (end >= length && text.startsWith(unit.slice(unit.length - length), end - length)) { end -= length; break; }
+  }
+  return text.slice(0, end).trimEnd();
+}

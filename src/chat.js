@@ -17,7 +17,7 @@ import { createMcpServer } from "./mcp.js";
 import { nowNote } from "./calculate.js";
 import { TOOL_READ, TOOL_SEARCH } from "./names.js";
 import { isEmbeddingModel } from "./setup.js";
-import { normalizeComparable, UserInputError } from "./text.js";
+import { createRepeatWatch, normalizeComparable, UserInputError, withoutRepeat } from "./text.js";
 import { WEB_SOURCE } from "./web.js";
 
 const DEFAULT_PROMPT_FILE = new URL("../examples/system-prompt.en.md", import.meta.url);
@@ -123,6 +123,9 @@ function cleanHistory(messages) {
   if (!kept.length || kept.at(-1).role !== "user") throw new UserInputError("The last message must be from the user.");
   return keepNewestImages(kept);
 }
+
+/** A round that ended before the model was done: out of room (chat.numPredict), or stopped while it repeated itself. */
+const stoppedShort = (reason) => reason === "length" || reason === "repeat";
 
 /**
  * Whether a model can see pictures, as Ollama says it (`capabilities` of /api/show holds "vision"). Unknown (null) when
@@ -250,7 +253,7 @@ export function createChat({ getArviro, guard, version, log = () => {}, fetchImp
    * { type: "toolResult", name, text }, { type: "message", message } (an assistant or tool message to keep in the history),
    * { type: "note", text } (what Arviro did, for the reader), { type: "retry" } (what streamed so far is not the answer),
    * { type: "draft", message } (the answer so far goes through the check round; the final message replaces it),
-   * and last { type: "turn", read, seen, unverified, figures, looked, rescued, thinkCut, reasked, checked, checkChanged, checkSetAside, made, ranOut, rounds }
+   * and last { type: "turn", read, seen, unverified, figures, looked, rescued, thinkCut, reasked, repeatStopped, checked, checkChanged, checkSetAside, made, ranOut, rounds }
    * (and checkAnswer, what the check wrote, when it was set aside; made: the turn went through the writing step).
    * @param {"all"|"public"} [options.scope]  "public" leaves the private sources out of the tools and the source check
    * @param {boolean} [options.answersOnly]  the conversation holds the answers of earlier turns without their lookups
@@ -302,7 +305,7 @@ export function createChat({ getArviro, guard, version, log = () => {}, fetchImp
     const said = new Set();
     for (const message of history) if (message.role !== "tool") addNumbers(message.content, said);
     addNumbers(dateLine, said);
-    const facts = { looked: false, rescued: false, thinkCut: false, reasked: 0, checked: false, checkChanged: false, checkSetAside: false, made: false, ranOut: false, rounds: 0 };
+    const facts = { looked: false, rescued: false, thinkCut: false, reasked: 0, repeatStopped: 0, checked: false, checkChanged: false, checkSetAside: false, made: false, ranOut: false, rounds: 0 };
     // What the check round wrote when it was set aside, for `arviro eval`.
     let setAside = null;
     // The conversation as it is remembered (chat.remember): a search leaves its own document out, and the answer
@@ -346,6 +349,9 @@ export function createChat({ getArviro, guard, version, log = () => {}, fetchImp
       let doneReason = null;
       let thought = 0;
       const toolCalls = [];
+      // A model that keeps writing the same short piece would go on until its room is used up, minutes later.
+      const repeats = createRepeatWatch();
+      let repeated = null;
       try {
         for await (const chunk of ndjson(response.body)) {
           if (chunk.error) throw new Error(String(chunk.error));
@@ -361,14 +367,31 @@ export function createChat({ getArviro, guard, version, log = () => {}, fetchImp
               return { content: "", toolCalls: [], doneReason: null, cut: true };
             }
           }
-          if (message.content) { content += message.content; yield { type: "token", text: message.content }; }
+          if (message.content) {
+            content += message.content;
+            yield { type: "token", text: message.content };
+            repeated = repeats.push(message.content);
+            if (repeated) {
+              stop.abort();
+              break;
+            }
+          }
           for (const call of message.tool_calls || []) if (call?.function?.name) toolCalls.push({ function: { name: String(call.function.name), arguments: call.function.arguments && typeof call.function.arguments === "object" ? call.function.arguments : {} } });
           if (chunk.done) break;
         }
       } catch (error) {
-        if (stop.signal.aborted) return { content: "", toolCalls: [], doneReason: null, cut: true };
-        if (timeout.aborted && !signal?.aborted) throw new UserInputError(`The model did not finish within ${config.chat.timeoutSeconds} seconds. Try a smaller model or a shorter question, or raise chat.timeoutSeconds.`);
-        throw error;
+        // Stopping the stream while it repeated itself can end the read with an abort: that is the stop, not a failure.
+        if (!repeated) {
+          if (stop.signal.aborted) return { content: "", toolCalls: [], doneReason: null, cut: true };
+          if (timeout.aborted && !signal?.aborted) throw new UserInputError(`The model did not finish within ${config.chat.timeoutSeconds} seconds. Try a smaller model or a shorter question, or raise chat.timeoutSeconds.`);
+          throw error;
+        }
+      }
+      if (repeated) {
+        facts.repeatStopped += 1;
+        log(`chat: the model kept repeating ${JSON.stringify(repeated)}; the round was stopped`);
+        yield { type: "note", text: "The model kept writing the same words over and over; the round was stopped." };
+        return { content: withoutRepeat(content, repeated), toolCalls: [], doneReason: "repeat", cut: false };
       }
       return { content, toolCalls, doneReason, cut: false };
     }
@@ -469,7 +492,7 @@ export function createChat({ getArviro, guard, version, log = () => {}, fetchImp
           }
           // Nothing at all came back before any lookup: no text, no tool call, no error. A second try with what
           // the model found does not apply yet, so the round itself is asked once more.
-          const nothing = !result.cut && !facts.looked && result.doneReason !== "length" && !(offerTools && result.toolCalls.length) && isEmptyAnswer(result.content);
+          const nothing = !result.cut && !facts.looked && !stoppedShort(result.doneReason) && !(offerTools && result.toolCalls.length) && isEmptyAnswer(result.content);
           if (attempt > 1 || !nothing || signal?.aborted) break;
           log("chat: the model returned nothing; asking the round again");
           facts.reasked += 1;
@@ -512,7 +535,7 @@ export function createChat({ getArviro, guard, version, log = () => {}, fetchImp
           const first = check.first.trim();
           // A remark is far shorter than the full first answer; a short answer after a long "not found" is the correction.
           const remark = first.length >= CHECK_FULL_ANSWER && content.trim().length * 3 < first.length && !(saysNotFound(first) && !saysNotFound(content));
-          const usable = !isEmptyAnswer(content) && doneReason !== "length" && !remark;
+          const usable = !isEmptyAnswer(content) && !stoppedShort(doneReason) && !remark;
           if (usable) facts.checkChanged = normalizeComparable(content) !== normalizeComparable(first);
           else {
             facts.checkSetAside = true;
@@ -531,8 +554,15 @@ export function createChat({ getArviro, guard, version, log = () => {}, fetchImp
             }
           }
           let complete = true;
+          // The model kept repeating itself: what it wrote before that is shown, with a word on why it ends there.
+          if (doneReason === "repeat") {
+            const ending = content.trim() ? "\n\n[The answer was stopped: the model kept writing the same words over and over.]" : "[The model kept writing the same words over and over and gave no answer. Try again.]";
+            content = `${content}${ending}`;
+            complete = false;
+            yield { type: "retry" };
+            yield { type: "token", text: content };
           // The model ran out of room (chat.numPredict): say so, instead of ending the turn with silence.
-          if (doneReason === "length") {
+          } else if (doneReason === "length") {
             const ending = content.trim()
               ? `\n\n[The answer was cut off at ${room.setting} tokens.]`
               : "[The model used up its room on thinking and gave no answer. Try again, or set chat.think to false.]";

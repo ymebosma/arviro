@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  chunksFromLines, chunksFromPages, decodeEntities, elementText, extractEntityLookup, ftsQuery, htmlToText, levenshtein,
-  guessLanguage, normalizePathPrefix, numberedLines, properNamePhrases, properNames, searchableText, squeezeSpaces, stripTags, titleFromText, tokensFor, UserInputError,
+  chunksFromLines, chunksFromPages, createRepeatWatch, decodeEntities, elementText, extractEntityLookup, ftsQuery, htmlToText, levenshtein,
+  guessLanguage, normalizePathPrefix, numberedLines, properNamePhrases, properNames, searchableText, squeezeSpaces, stripTags, titleFromText, tokensFor, UserInputError, withoutRepeat,
 } from "../src/text.js";
 import { addNumbers, figuresWithoutSource } from "../src/figures.js";
 import { cleanImage } from "../src/images.js";
@@ -78,6 +78,9 @@ test("hostile documents are processed in linear time", () => {
   fast("very many numbers", () => figuresWithoutSource("12 a 3,5 ".repeat(100_000), addNumbers("7 ".repeat(100_000), new Set())));
   fast("one very long number", () => figuresWithoutSource(`${"1".repeat(300_000)} ${"1 234".repeat(60_000)}${"1.".repeat(100_000)}`, new Set()));
   fast("very many page numbers", () => figuresWithoutSource("p. 12, 22 and 31 – 45 litres; ".repeat(60_000), new Set()));
+  // A model that repeats itself, watched while it streams (src/chat.js).
+  fast("a long answer that almost repeats", () => { const watch = createRepeatWatch(); for (let index = 0; index < 20_000; index += 1) watch.push(`${"ab".repeat(28)}c `); });
+  fast("a long table rule", () => assert.equal(createRepeatWatch().push(`|${"---|".repeat(100_000)}`), null));
   // A photo, checked before it goes to Ollama (src/images.js).
   fast("a photo that is almost base64", () => assert.throws(() => cleanImage(`${"A".repeat(6_000_000)}!AAA`)));
   fast("a long line of list marks", () => figuresWithoutSource(`${"- ".repeat(150_000)}12. x`, new Set()));
@@ -141,4 +144,28 @@ test("guessLanguage tells Dutch from English by function words, and stays quiet 
   const started = Date.now();
   guessLanguage("de the ".repeat(200_000));
   assert.ok(Date.now() - started < 1000);
+});
+
+test("a model that keeps writing the same short piece is noticed while it streams; rules, dotted lines and code are not", () => {
+  const stream = (text) => {
+    const watch = createRepeatWatch();
+    let shown = "";
+    for (const character of text) {
+      shown += character;
+      const unit = watch.push(character);
+      if (unit) return { unit, shown, kept: withoutRepeat(shown, unit) };
+    }
+    return null;
+  };
+  assert.deepEqual(stream(`Boil the water first. ${"水".repeat(100)}`), { unit: "水", shown: `Boil the water first. ${"水".repeat(30)}`, kept: "Boil the water first." });
+  assert.equal(stream(`Rinse it. ${"and the ".repeat(40)}`).kept, "Rinse it.");
+  assert.equal(stream(`Boil it. ${"abc".repeat(40)}`).kept, "Boil it.");
+  // Not yet thirty times, or a piece longer than twenty characters: an answer may repeat itself that much.
+  assert.equal(stream(`A ${"ha".repeat(29)}`), null);
+  assert.equal(stream("one long line of words that comes back; ".repeat(40)), null);
+  // A table rule, a dotted line, a row of marks, and anything inside a code block.
+  assert.equal(stream(`| a | b |\n|${"---|".repeat(50)}\n${"-".repeat(200)}\n${". ".repeat(100)}\n${"=".repeat(100)}`), null);
+  assert.equal(stream(`\`\`\`\n${"0, ".repeat(100)}\n\`\`\``), null);
+  // After the code block, a repetition counts again.
+  assert.equal(stream(`\`\`\`\nx = 1\n\`\`\`\n${"no ".repeat(40)}`).unit.trim(), "no");
 });
