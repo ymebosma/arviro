@@ -391,7 +391,8 @@ export function createChat({ getArviro, guard, version, log = () => {}, fetchImp
         facts.repeatStopped += 1;
         log(`chat: the model kept repeating ${JSON.stringify(repeated)}; the round was stopped`);
         yield { type: "note", text: "The model kept writing the same words over and over; the round was stopped." };
-        return { content: withoutRepeat(content, repeated), toolCalls: [], doneReason: "repeat", cut: false };
+        // The streamed part may go on past the point where the repetition was found; cut there, so it ends with the piece.
+        return { content: withoutRepeat(content.slice(0, content.length - repeats.after), repeated), toolCalls: [], doneReason: "repeat", cut: false };
       }
       return { content, toolCalls, doneReason, cut: false };
     }

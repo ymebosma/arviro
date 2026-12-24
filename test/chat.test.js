@@ -292,6 +292,8 @@ test("checkCitations: a question to the reader that closes the sources line is n
   assert.deepEqual(checkCitations("Meng het deeg.\n\nBron: wikibooks, `/kiwix/content/wikibooks/Cookbook:Bread` (regels 7–41). Er staan nog twee varianten in; die kan ik er zo uitlichten als je wil.", ledger), []);
   assert.deepEqual(checkCitations("Connect it.\n\nSource: the Example Shop guide above. I can look up the official manual too, if you like. Or shall I stop here?", ledger), []);
   assert.deepEqual(checkCitations("Sluit hem aan.\n\nBronnen:\n- Example-shop-gids\n- De rest zoek ik graag op, laat maar weten.", ledger), []);
+  assert.deepEqual(checkCitations("Sluit hem aan.\n\nBron: Example-shop-gids hierboven. Wil je meer weten over de voeding, zeg het maar.", ledger), []);
+  assert.deepEqual(checkCitations("Sluit hem aan.\n\nBron: Example-shop-gids hierboven. Staat het er niet in, dan zoek ik het voor je op.", ledger), []);
   assert.deepEqual(checkCitations("Connect it.\n\nSource: Imaginary Handbook. I can read more of it if you want.", ledger), ["Imaginary Handbook. I can read more of it if you want"]);
   // A title that only ends in such words is still a title.
   assert.deepEqual(checkCitations("Connect it.\n\nSource: Do What You Want", ledger), ["Do What You Want"]);

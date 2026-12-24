@@ -166,6 +166,19 @@ test("a model that keeps writing the same short piece is noticed while it stream
   // A table rule, a dotted line, a row of marks, and anything inside a code block.
   assert.equal(stream(`| a | b |\n|${"---|".repeat(50)}\n${"-".repeat(200)}\n${". ".repeat(100)}\n${"=".repeat(100)}`), null);
   assert.equal(stream(`\`\`\`\n${"0, ".repeat(100)}\n\`\`\``), null);
+  // Streamed in parts that go on past the point where the repetition is found: the text is cut there first.
+  for (const [lead, size] of ["Boil the water first. ", "Boil the water first.  "].flatMap((lead) => [1, 2, 3, 4, 5, 7, 16, 64].map((size) => [lead, size]))) {
+    const text = `${lead}${"水a".repeat(60)}`;
+    const watch = createRepeatWatch();
+    let shown = "";
+    for (let at = 0; at < text.length; at += size) {
+      const part = text.slice(at, at + size);
+      shown += part;
+      const unit = watch.push(part);
+      if (unit) { shown = withoutRepeat(shown.slice(0, shown.length - watch.after), unit); break; }
+    }
+    assert.equal(shown, "Boil the water first.", `parts of ${size} after ${JSON.stringify(lead)}`);
+  }
   // After the code block, a repetition counts again.
   assert.equal(stream(`\`\`\`\nx = 1\n\`\`\`\n${"no ".repeat(40)}`).unit.trim(), "no");
 });

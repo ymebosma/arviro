@@ -373,6 +373,7 @@ function namesByWords(itemWords, knownNames, sourceWords, pageNumbers) {
 const OFFER_ENDINGS = [
   "if you like", "if you want", "if you wish", "if you d like", "if you would like", "if needed", "just let me know", "let me know",
   "als je wil", "als je wilt", "als u wilt", "als jullie willen", "als je dat wil", "als je dat wilt", "als u dat wilt", "indien gewenst", "laat maar weten", "laat het maar weten", "laat het weten",
+  "zeg het maar", "zoek ik het voor je op", "zoek ik dat voor je op",
   "wenn du willst", "wenn du mochtest", "wenn sie mochten", "wenn sie wollen", "falls gewunscht", "sag bescheid", "sag einfach bescheid",
   "si vous voulez", "si tu veux", "si vous le souhaitez", "si tu le souhaites", "si besoin", "dites le moi", "dis le moi",
 ].map((ending) => normalizeComparable(ending));
