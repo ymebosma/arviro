@@ -416,7 +416,7 @@ async function askOne(chat, model, item, sessionKey, web = false) {
       if (event.type === "turn") {
         // What the model read and what its searches showed: the saved answers then say why a source was pointed out.
         const brief = (items) => items.map((item) => ({ source: item.source, ...(item.path ? { path: item.path } : {}), ...(item.title ? { title: item.title } : {}) }));
-        Object.assign(row, { unverified: event.unverified, figures: event.figures || [], ranOut: Boolean(event.ranOut), rescued: event.rescued, thinkCut: event.thinkCut, reasked: event.reasked || 0, checked: Boolean(event.checked), checkChanged: Boolean(event.checkChanged), rounds: event.rounds,
+        Object.assign(row, { unverified: event.unverified, figures: event.figures || [], ranOut: Boolean(event.ranOut), rescued: event.rescued, thinkCut: event.thinkCut, reasked: event.reasked || 0, repeatStopped: event.repeatStopped || 0, checked: Boolean(event.checked), checkChanged: Boolean(event.checkChanged), rounds: event.rounds,
           // The turn went through the writing step (chat.write).
           ...(event.made ? { made: true } : {}),
           // A check answer that was set aside (empty, cut off, or far shorter than the first answer), to judge that rule by.
@@ -483,6 +483,8 @@ export function summarize(model, rows) {
     rescued: count((row) => row.rescued),
     thinkCut: count((row) => row.thinkCut),
     reasked: count((row) => row.reasked),
+    // Answers in which a round was stopped because the model kept writing the same words.
+    repeatStopped: count((row) => row.repeatStopped),
     // The check round (chat.check): how often it ran, how often it changed the answer, and the facts without it.
     checked: count((row) => row.checked),
     checkChanged: count((row) => row.checkChanged),
@@ -625,6 +627,7 @@ export function formatRow(row, index) {
     if (row.rescued) parts.push("second try");
     if (row.thinkCut) parts.push("thinking cut");
     if (row.reasked) parts.push("asked again");
+    if (row.repeatStopped) parts.push("REPEATING: stopped");
     if (row.made) parts.push("write step");
     if (row.madeProblem) parts.push(`NOT WHOLE: ${row.madeProblem}`);
     if (row.checked) parts.push(`${row.checkChanged ? "check changed the answer" : row.checkSetAside ? "check answer set aside" : "check kept the answer"}${row.factsTotal && row.factsBeforeCheck !== row.factsFound ? ` (facts before: ${row.factsBeforeCheck}/${row.factsTotal})` : ""}`);
@@ -646,6 +649,9 @@ const CHECK_COLUMNS = [["checked", "checked"], ["check changed", "checkChanged"]
 // Shown for a run with the web switched on (--web).
 const WEB_COLUMNS = [["web questions", "webQuestions"], ["web searches", "webSearches"], ["web pages read", "webReads"], ["not-found from web", "notFoundFromWeb"]];
 
+// Shown when a round was stopped because the model kept writing the same words.
+const REPEAT_COLUMNS = [["repeating stopped", "repeatStopped"]];
+
 // Shown when the writing step ran (chat.write) or the questions hold requests to make something.
 const MAKE_COLUMNS = [["write step", "made"], ["made whole", "madeOk", true]];
 
@@ -656,7 +662,7 @@ const MAKE_COLUMNS = [["write step", "made"], ["made whole", "madeOk", true]];
 export function formatSummary(results) {
   const models = perModel(results);
   const several = models.some(([, runs]) => runs.length > 1);
-  const columns = [...COLUMNS, ...(results.some((result) => result.summary.checked) ? CHECK_COLUMNS : []), ...(results.some((result) => result.summary.made || result.summary.madeOk !== null) ? MAKE_COLUMNS : []), ...(results.some((result) => result.summary.webQuestions !== undefined) ? WEB_COLUMNS : [])];
+  const columns = [...COLUMNS, ...(results.some((result) => result.summary.checked) ? CHECK_COLUMNS : []), ...(results.some((result) => result.summary.made || result.summary.madeOk !== null) ? MAKE_COLUMNS : []), ...(results.some((result) => result.summary.webQuestions !== undefined) ? WEB_COLUMNS : []), ...(results.some((result) => result.summary.repeatStopped) ? REPEAT_COLUMNS : [])];
   const header = ["model", ...(several ? ["runs"] : []), ...columns.map(([title]) => title)];
   const rows = models.map(([model, runs]) => {
     const numbers = spread(runs.map((run) => run.summary));

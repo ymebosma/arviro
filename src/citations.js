@@ -368,6 +368,22 @@ function namesByWords(itemWords, knownNames, sourceWords, pageNumbers) {
   });
 }
 
+// The words that end an offer to the reader, in English, Dutch, German and French: "I can pick those out if you like",
+// "die kan ik er zo uitlichten als je wil".
+const OFFER_ENDINGS = [
+  "if you like", "if you want", "if you wish", "if you d like", "if you would like", "if needed", "just let me know", "let me know",
+  "als je wil", "als je wilt", "als u wilt", "als jullie willen", "als je dat wil", "als je dat wilt", "als u dat wilt", "indien gewenst", "laat maar weten", "laat het maar weten", "laat het weten",
+  "zeg het maar", "zoek ik het voor je op", "zoek ik dat voor je op",
+  "wenn du willst", "wenn du mochtest", "wenn sie mochten", "wenn sie wollen", "falls gewunscht", "sag bescheid", "sag einfach bescheid",
+  "si vous voulez", "si tu veux", "si vous le souhaitez", "si tu le souhaites", "si besoin", "dites le moi", "dis le moi",
+].map((ending) => normalizeComparable(ending));
+
+/** Whether a sentence is an offer to the reader: it ends with words such as "if you like". */
+function isOffer(sentence) {
+  const plain = normalizeComparable(sentence);
+  return OFFER_ENDINGS.some((ending) => plain === ending || plain.endsWith(` ${ending}`));
+}
+
 /**
  * The references in an answer that no tool showed the model: paths that were never in a search result or read,
  * and items of a closing "Sources:" line that name no known document, title or source.
@@ -489,13 +505,20 @@ export function checkCitations(answer, ledger, { sources = [] } = {}) {
   const clean = (value) => strip(strip(value, "*_ \t(", { end: false }), "*_. \t", { start: false });
   /** What an item of the sources block is: "named" (a source the tools showed), "remark" (no source at all) or "unknown". */
   const judge = (given) => {
-    // A question to the reader that closes the line ("... Shall I look that recipe up too?") is not a source:
-    // what stands before it is judged, and a question alone is a remark. One walk back, so linear.
+    // A question to the reader that closes the line ("... Shall I look that recipe up too?") is not a source, and
+    // neither is an offer ("I can pick those out if you like."): what stands before it is judged, and a question or
+    // an offer alone is a remark. Each sentence is walked over once, so linear.
     let end = given.length;
-    while (end > 0 && given[end - 1] === "?") {
-      let at = end - 2;
+    while (end > 0) {
+      let last = end;
+      while (last > 0 && ".! \t".includes(given[last - 1])) last -= 1;
+      if (!last) { end = 0; break; }
+      let at = last - 2;
       while (at > 0 && !(given[at] === " " && ".!?".includes(given[at - 1]))) at -= 1;
-      end = Math.max(at, 0);
+      at = Math.max(at, 0);
+      const question = given[end - 1] === "?";
+      if (!question && !isOffer(given.slice(at, last))) break;
+      end = at;
     }
     if (!end) return "remark";
     const item = end < given.length ? clean(given.slice(0, end)) : given;

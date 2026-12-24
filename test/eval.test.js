@@ -121,7 +121,7 @@ test("the summary counts per model, and the lines say what went wrong", () => {
   // A figure that no lookup showed, and a question for which the lookups ran out.
   Object.assign(rows[0], { figures: ["55 l", "240 kPa"], ranOut: true });
   const summary = summarize("m", rows);
-  assert.deepEqual(summary, { model: "m", questions: 3, errors: 0, answered: 2, facts: 67, searched: 100, rightSource: 100, read: 50, notFound: 100, madeUpSources: 1, ownFigures: 1, ranOut: 1, repeatedSearches: 1, searchesAverage: 2, askedBack: 1, rescued: 1, thinkCut: 1, reasked: 1, checked: 0, checkChanged: 0, checkSetAside: 0, factsBeforeCheck: 67, made: 0, madeOk: null, secondsAverage: 3 });
+  assert.deepEqual(summary, { model: "m", questions: 3, errors: 0, answered: 2, facts: 67, searched: 100, rightSource: 100, read: 50, notFound: 100, madeUpSources: 1, ownFigures: 1, ranOut: 1, repeatedSearches: 1, searchesAverage: 2, askedBack: 1, rescued: 1, thinkCut: 1, reasked: 1, repeatStopped: 0, checked: 0, checkChanged: 0, checkSetAside: 0, factsBeforeCheck: 67, made: 0, madeOk: null, secondsAverage: 3 });
   const table = formatSummary([{ model: "m", run: 1, rows, summary }]);
   assert.match(table, /^model +questions +answered +facts/);
   assert.match(table, /thinking cut +asked again +seconds$/m);
@@ -130,6 +130,11 @@ test("the summary counts per model, and the lines say what went wrong", () => {
   assert.match(formatRow(rows[1], 1), /ASKED BACK/);
   assert.match(formatRow(rows[0], 0), /searched library x2 +REPEATED SEARCH x1 +read 1/);
   assert.match(formatRow(rows[0], 0), /figures no lookup showed: 55 l; 240 kPa +lookups ran out/);
+  // A round stopped because the model kept writing the same words: on the line, and in a column of its own.
+  assert.doesNotMatch(table, /repeating/);
+  const looping = rows.map((row, index) => (index === 1 ? { ...row, repeatStopped: 1 } : row));
+  assert.match(formatRow(looping[1], 1), /REPEATING: stopped/);
+  assert.match(formatSummary([{ model: "m", run: 1, rows: looping, summary: summarize("m", looping) }]), /repeating stopped$/m);
   const long = formatRow({ ...rows[1], unverified: ["A".repeat(100), "b", "c", "d", "e"] }, 1);
   assert.match(long, /MADE-UP SOURCE: A{57}\.\.\.; b; c \(\+2\)/);
   assert.match(formatRow(rows[1], 1), /^ {2}2\. +4s +facts 0\/1 \(missing: lukewarm\) +ASKED BACK +NO ANSWER +MADE-UP SOURCE: made-up\.md +second try +thinking cut +asked again +b$/);
