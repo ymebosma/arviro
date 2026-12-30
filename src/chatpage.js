@@ -8,7 +8,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const UI_DIR = fileURLToPath(new URL("./ui/", import.meta.url));
-const STATIC = { "": "chat.html", "chat.js": "chat.js", "chatview.js": "chatview.js", "markdown.js": "markdown.js", "style.css": "style.css" };
+const STATIC = { "": "chat.html", "chat.js": "chat.js", "chatview.js": "chatview.js", "markdown.js": "markdown.js", "speech.js": "speech.js", "style.css": "style.css" };
 const CONTENT_TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8" };
 
 /** A static file of the chat page, or null. */

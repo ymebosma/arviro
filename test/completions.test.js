@@ -346,7 +346,7 @@ test("the chat page: its files, what it needs to start, and a turn as events", a
   assert.match(page.headers.get("content-type"), /text\/html/);
   assert.match(page.headers.get("content-security-policy"), /default-src 'self'/);
   assert.match(await page.text(), /<script type="module" src="chat\.js">/);
-  for (const file of ["chat.js", "chatview.js", "markdown.js", "style.css"]) assert.equal((await fetch(`${server.url}/chat/${file}`)).status, 200, file);
+  for (const file of ["chat.js", "chatview.js", "markdown.js", "speech.js", "style.css"]) assert.equal((await fetch(`${server.url}/chat/${file}`)).status, 200, file);
   const moved = await fetch(`${server.url}/chat`, { redirect: "manual" });
   assert.deepEqual([moved.status, moved.headers.get("location")], [302, "/chat/"]);
   // Only the page's own files: not those of the admin page, and nothing outside the folder.

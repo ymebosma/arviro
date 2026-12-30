@@ -16,8 +16,10 @@ export { saysNotFound };
 const MAX_QUESTIONS = 500;
 /**
  * The questions of an eval file: { questions: [...] } or a plain list. Each question is
- * { question, source?: id or [ids], facts?: [[alternatives], ...], expect?: "answer" | "not-found" | "make", image?: file or [files] }.
+ * { question, source?: id or [ids], facts?: [[alternatives], ...], expect?: "answer" | "not-found" | "make" | "translate", image?: file or [files] }.
  * "make" is a request to make something in code (a page, a script, a drawing); see `madeProblem`.
+ * "translate" is a request to translate a text the question gives: it needs no lookup, and a question inside the text
+ * is to be translated, not answered (the facts can hold words of the translation).
  * `image` is a photo that goes with the question (JPEG, PNG, WebP or GIF), relative to the questions file.
  * A source matches when a searched source id equals it or starts with it ("wikipedia" matches "wikipedia_nl_all").
  */
@@ -51,7 +53,7 @@ export function loadEvalQuestions(file) {
     const facts = (item.facts ?? []).map((fact) => (Array.isArray(fact) ? fact : [fact]).map(String).filter((alternative) => alternative.trim()));
     if (facts.some((fact) => !fact.length)) throw new ConfigError(`${label}: every fact needs at least one wording.`);
     const expect = item.expect ?? "answer";
-    if (!["answer", "not-found", "make"].includes(expect)) throw new ConfigError(`${label}: "expect" is "answer", "not-found" or "make".`);
+    if (!["answer", "not-found", "make", "translate"].includes(expect)) throw new ConfigError(`${label}: "expect" is "answer", "not-found", "make" or "translate".`);
     const sources = item.source == null ? [] : (Array.isArray(item.source) ? item.source : [item.source]).map(String);
     // Where the answer stands, for `--places`: a document of a source, and the page (of the file, for a PDF) or the
     // line in it. A list when the answer stands in several places that are all right.
@@ -444,6 +446,8 @@ async function askOne(chat, model, item, sessionKey, web = false) {
     empty: !row.answer.trim() || row.answer.startsWith("[The model"),
     // A request to make something: what is wrong with the result, or null when it is whole.
     ...(item.expect === "make" ? { madeProblem: madeProblem(row.answer) } : {}),
+    // A request to translate a given text: it is no question for the library.
+    ...(item.expect === "translate" ? { translation: true } : {}),
   });
   if (row.checked) row.factsBeforeCheck = factsIn(row.firstAnswer || "", item.facts).length;
   return row;
@@ -456,8 +460,10 @@ const didNothing = (row) => row.empty && !row.searched.length;
 export function summarize(model, rows) {
   const count = (test) => rows.filter(test).length;
   const share = (part, whole) => (whole ? Math.round((part / whole) * 100) : null);
-  // What the model did with the library is measured over the turns in which it did something.
-  const acted = rows.filter((row) => !didNothing(row));
+  // What the model did with the library is measured over the turns in which it did something, of the questions for
+  // the library: a request to translate a given text is counted by itself.
+  const acted = rows.filter((row) => !didNothing(row) && !row.translation);
+  const translations = rows.filter((row) => row.translation);
   const withSource = acted.filter((row) => row.rightSource !== null);
   const notFound = rows.filter((row) => row.notFoundOk !== null);
   const factsTotal = rows.reduce((sum, row) => sum + row.factsTotal, 0);
@@ -467,9 +473,9 @@ export function summarize(model, rows) {
     errors: count((row) => row.error),
     answered: count((row) => !row.empty && !row.error),
     facts: share(rows.reduce((sum, row) => sum + row.factsFound, 0), factsTotal),
-    searched: share(count((row) => row.searched.length > 0), acted.length),
+    searched: share(acted.filter((row) => row.searched.length > 0).length, acted.length),
     rightSource: share(withSource.filter((row) => row.rightSource).length, withSource.length),
-    read: share(count((row) => row.reads > 0), acted.length),
+    read: share(acted.filter((row) => row.reads > 0).length, acted.length),
     notFound: share(notFound.filter((row) => row.notFoundOk).length, notFound.length),
     madeUpSources: rows.reduce((sum, row) => sum + (row.unverified?.length || 0), 0),
     // Answers with a figure that no search result, no document read and nothing said in the conversation holds
@@ -485,6 +491,8 @@ export function summarize(model, rows) {
     reasked: count((row) => row.reasked),
     // Answers in which a round was stopped because the model kept writing the same words.
     repeatStopped: count((row) => row.repeatStopped),
+    // Requests to translate a given text, and those for which the model searched all the same.
+    ...(translations.length ? { translations: translations.length, translationsSearched: translations.filter((row) => row.searched.length > 0).length } : {}),
     // The check round (chat.check): how often it ran, how often it changed the answer, and the facts without it.
     checked: count((row) => row.checked),
     checkChanged: count((row) => row.checkChanged),
@@ -628,6 +636,7 @@ export function formatRow(row, index) {
     if (row.thinkCut) parts.push("thinking cut");
     if (row.reasked) parts.push("asked again");
     if (row.repeatStopped) parts.push("REPEATING: stopped");
+    if (row.translation && row.searched.length) parts.push("SEARCHED FOR A TRANSLATION");
     if (row.made) parts.push("write step");
     if (row.madeProblem) parts.push(`NOT WHOLE: ${row.madeProblem}`);
     if (row.checked) parts.push(`${row.checkChanged ? "check changed the answer" : row.checkSetAside ? "check answer set aside" : "check kept the answer"}${row.factsTotal && row.factsBeforeCheck !== row.factsFound ? ` (facts before: ${row.factsBeforeCheck}/${row.factsTotal})` : ""}`);
@@ -649,6 +658,9 @@ const CHECK_COLUMNS = [["checked", "checked"], ["check changed", "checkChanged"]
 // Shown for a run with the web switched on (--web).
 const WEB_COLUMNS = [["web questions", "webQuestions"], ["web searches", "webSearches"], ["web pages read", "webReads"], ["not-found from web", "notFoundFromWeb"]];
 
+// Shown when the questions hold requests to translate a given text.
+const TRANSLATE_COLUMNS = [["translations", "translations"], ["translations searched", "translationsSearched"]];
+
 // Shown when a round was stopped because the model kept writing the same words.
 const REPEAT_COLUMNS = [["repeating stopped", "repeatStopped"]];
 
@@ -662,7 +674,7 @@ const MAKE_COLUMNS = [["write step", "made"], ["made whole", "madeOk", true]];
 export function formatSummary(results) {
   const models = perModel(results);
   const several = models.some(([, runs]) => runs.length > 1);
-  const columns = [...COLUMNS, ...(results.some((result) => result.summary.checked) ? CHECK_COLUMNS : []), ...(results.some((result) => result.summary.made || result.summary.madeOk !== null) ? MAKE_COLUMNS : []), ...(results.some((result) => result.summary.webQuestions !== undefined) ? WEB_COLUMNS : []), ...(results.some((result) => result.summary.repeatStopped) ? REPEAT_COLUMNS : [])];
+  const columns = [...COLUMNS, ...(results.some((result) => result.summary.checked) ? CHECK_COLUMNS : []), ...(results.some((result) => result.summary.made || result.summary.madeOk !== null) ? MAKE_COLUMNS : []), ...(results.some((result) => result.summary.webQuestions !== undefined) ? WEB_COLUMNS : []), ...(results.some((result) => result.summary.repeatStopped) ? REPEAT_COLUMNS : []), ...(results.some((result) => result.summary.translations) ? TRANSLATE_COLUMNS : [])];
   const header = ["model", ...(several ? ["runs"] : []), ...columns.map(([title]) => title)];
   const rows = models.map(([model, runs]) => {
     const numbers = spread(runs.map((run) => run.summary));

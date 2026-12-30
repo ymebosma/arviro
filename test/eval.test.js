@@ -206,6 +206,23 @@ test("the settings of a run are said in words", () => {
   assert.equal(formatSettings({ ...base, think: null, checkThink: null, thinkBudget: 0, checkThinkBudget: 0 }), "check always; thinking as the model likes, no limit");
 });
 
+test("a request to translate a given text is counted by itself: it needs no lookup", () => {
+  const [item] = loadEvalQuestions(write("translate.json", [{ question: "Vertaal naar het Spaans: Waar is de dichtstbijzijnde dokter?", expect: "translate", facts: [["médico"]] }]));
+  assert.equal(item.expect, "translate");
+  const row = (extra) => ({ question: "q", model: "m", searched: [], reads: 0, answer: "x", seconds: 2, factsFound: 1, factsTotal: 1, missing: [], rightSource: null, notFoundOk: null, empty: false, unverified: [], ...extra });
+  const rows = [row({ searched: ["library"], reads: 1 }), row({ translation: true }), row({ translation: true, searched: ["maps"] })];
+  const summary = summarize("m", rows);
+  // The shares of searching and reading are of the questions for the library.
+  assert.deepEqual([summary.searched, summary.read, summary.translations, summary.translationsSearched], [100, 100, 2, 1]);
+  assert.match(formatRow(rows[2], 2), /SEARCHED FOR A TRANSLATION/);
+  assert.doesNotMatch(formatRow(rows[1], 1), /SEARCHED FOR A TRANSLATION/);
+  assert.match(formatSummary([{ model: "m", run: 1, rows, summary }]).split("\n")[0], /translations +translations searched$/);
+  // Without such requests: no keys and no columns for them.
+  const plain = summarize("m", [rows[0]]);
+  assert.equal(plain.translations, undefined);
+  assert.doesNotMatch(formatSummary([{ model: "m", run: 1, rows: [rows[0]], summary: plain }]), /translations/);
+});
+
 test("a request to make something is scored: one whole code block, and whether the write step ran", () => {
   const page = "```html\n<!DOCTYPE html>\n<html><body>Ten minutes.</body></html>\n```";
   assert.equal(madeProblem(`Here it is.\n\n${page}\n\nSource: manuals/first-aid.md`), null);
@@ -221,7 +238,7 @@ test("a request to make something is scored: one whole code block, and whether t
   assert.ok(Date.now() - started < 1000);
 
   assert.equal(loadEvalQuestions(write("make.json", [{ question: "Make a page about burns.", expect: "make", facts: ["ten minutes"] }]))[0].expect, "make");
-  assert.throws(() => loadEvalQuestions(write("wrong-expect.json", [{ question: "Make a page.", expect: "page" }])), /"expect" is "answer", "not-found" or "make"/);
+  assert.throws(() => loadEvalQuestions(write("wrong-expect.json", [{ question: "Make a page.", expect: "page" }])), /"expect" is "answer", "not-found", "make" or "translate"/);
   const row = (extra) => ({ question: "a", model: "m", searched: ["library"], reads: 1, answer: "x", seconds: 2, factsFound: 1, factsTotal: 1, missing: [], rightSource: null, notFoundOk: null, empty: false, unverified: [], ...extra });
   const rows = [row({ made: true, madeProblem: null }), row({ made: true, madeProblem: "code block not closed" }), row({ madeProblem: "no code block" }), row({})];
   const summary = summarize("m", rows);

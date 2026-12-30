@@ -1,6 +1,7 @@
 // A conversation on a page: the bubbles, the model's work (thinking, lookups, notes) and one turn sent to the
 // server. Used by the Chat tab of the admin page and by the chat page (chat.html).
 import { parseMarkdown } from "./markdown.js";
+import { createReader } from "./speech.js";
 
 export function el(tag, attributes = {}, children = []) {
   const node = document.createElement(tag);
@@ -33,6 +34,9 @@ export const LABELS = Object.freeze({
   removePhoto: "Remove photo",
   photos: (count) => (count === 1 ? "[photo]" : `[${count} photos]`),
   photoFailed: "This photo could not be opened.",
+  readAloud: "Read aloud",
+  stopReading: "Stop",
+  noVoice: "This device has no voice for this language.",
 });
 
 // A photo for a question: drawn again in the browser at most this many pixels on its long side, as JPEG. Drawing it
@@ -141,6 +145,8 @@ export function createChatView({ list, quiet = false, labels = {}, shown = (text
   let controller = null;
   // A turn that still runs when the page is emptied belongs to the conversation before it.
   let generation = 0;
+  // Reading an answer aloud with the voices of the device (speech.js); one answer at a time.
+  const reader = createReader();
 
   function addBubble(role, text = "") {
     const node = el("div", { class: `msg ${role}`, text });
@@ -169,6 +175,25 @@ export function createChatView({ list, quiet = false, labels = {}, shown = (text
     : name === "read_document" ? words.read(args.source || "", args.path || "", args.offset || 0)
       : name === "calculate" ? words.calculated(args.expression || "", args.timeZone || "") : `${name} ${JSON.stringify(args)}`);
 
+  /** Under an answer: a button that reads it aloud, when the browser can. */
+  function addSpeak(bubble) {
+    if (!reader.available || !bubble.isConnected || !bubble.dataset.raw) return;
+    const button = el("button", { type: "button", class: "secondary small speak", text: words.readAloud });
+    const idle = () => { button.textContent = words.readAloud; button.classList.remove("active"); };
+    button.addEventListener("click", () => {
+      if (button.classList.contains("active")) return reader.stop();
+      if (reader.speak(shown(bubble.dataset.raw), idle)) {
+        button.textContent = words.stopReading;
+        button.classList.add("active");
+      } else {
+        button.textContent = words.noVoice;
+        button.disabled = true;
+        setTimeout(() => { button.disabled = false; idle(); }, 4000);
+      }
+    });
+    bubble.after(el("div", { class: "speakrow" }, button));
+  }
+
   /** Under an answer: the documents the model actually opened, and (not on a quiet page) those it only saw in search results. */
   function showSources(bubble, turn) {
     const name = (item) => `${item.title || item.path}${item.path && item.title ? ` (${item.source}: ${item.path})` : ` (${item.source})`}`;
@@ -185,6 +210,7 @@ export function createChatView({ list, quiet = false, labels = {}, shown = (text
   /** Empties the page and the conversation; a turn that runs is stopped. */
   view.reset = () => {
     controller?.abort();
+    reader.stop();
     generation += 1;
     view.history = [];
     view.documents = new Map();
@@ -198,8 +224,11 @@ export function createChatView({ list, quiet = false, labels = {}, shown = (text
     for (const message of messages) {
       const photos = message.role === "user" && Number.isInteger(message.photos) && message.photos > 0 ? message.photos : 0;
       if (message.role === "user") addQuestion(message.content, [], photos);
-      else if (message.role === "assistant" && message.content) setAnswer(addBubble("assistant"), message.content);
-      else continue;
+      else if (message.role === "assistant" && message.content) {
+        const bubble = addBubble("assistant");
+        setAnswer(bubble, message.content);
+        addSpeak(bubble);
+      } else continue;
       view.history.push({ role: message.role, content: message.content, ...(photos ? { photos } : {}) });
     }
   };
@@ -311,6 +340,7 @@ export function createChatView({ list, quiet = false, labels = {}, shown = (text
       }
       else if (event.type === "turn") {
         showSources(bubble, event);
+        addSpeak(bubble);
         // What the lookups showed is known now: the answer is shown once more, with titles for the paths in it.
         const before = view.documents.size;
         for (const item of [...(event.read || []), ...(event.seen || [])]) if (item.path && item.title) view.documents.set(item.path, { title: item.title, source: item.source });
