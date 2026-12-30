@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createReader, languageOf, languagesOf, speakableParts, voiceFor } from "../src/ui/speech.js";
+import { answerLanguage, createReader, languageOf, languagesOf, speakableParts, voiceFor } from "../src/ui/speech.js";
 
 test("what of an answer is read aloud: its text, without code, paths, links, notes and the sources line", () => {
   const answer = [
@@ -57,6 +57,29 @@ test("the language of a paragraph goes by its script, and in the Latin script by
   assert.equal(languageOf("Paracetamol 500 mg", "nl-NL"), "nl-NL");
   // A word in another script inside a Dutch sentence does not change the language.
   assert.equal(languageOf("Het Oekraïense woord voor brood is хліб, uitgesproken als chlib.", "nl"), "nl");
+  assert.equal(languageOf("Fermez l'arrivée d'eau avant de démonter le robinet.", "nl-NL"), "fr");
+});
+
+test("the lines of a Dutch dose table stay Dutch: a word or a letter that another language shares does not switch the voice", () => {
+  // As heard on the owner's iPhone: these were read in Italian, English, French, German or Spanish.
+  for (const line of [
+    "Vorm, Sterkte, Dosering per keer, Minimale tussenpoos, Max. per 24 uur.",
+    "Tabletten/capsules, 500 mg, 1 of 2 stuks, min. 4 uur.",
+    "> 50 kg, 1.000 mg, 3× per dag.",
+    "500 mg tabletten: 1 à 2 per keer",
+    "Coördinaten: 52.1, 5.3",
+    "Neem 1 el siroop, max. 3 el per dag.",
+  ]) assert.equal(languageOf(line, "nl-NL"), "nl-NL", line);
+  // The language of the answer as a whole weighs in: a Spanish translation under a Dutch line.
+  const translation = ["Vertaling in het Spaans:", "¿Dónde está el médico más cercano? Mi hijo tiene fiebre."];
+  assert.equal(answerLanguage(translation, "nl-NL"), "es");
+  assert.deepEqual(translation.map((line) => languageOf(line, "nl-NL", "es")), ["nl", "es"]);
+  assert.equal(answerLanguage(["Geef 15 mg/kg per keer, om de 6 uur.", "Vorm, Sterkte, Dosering per keer."], "nl-NL"), null);
+});
+
+test("what stands after the sources line on the same line is read, and an escaped mark is read as the mark", () => {
+  assert.deepEqual(speakableParts("Bron: offline. Geef maximaal 4 g per dag."), ["Geef maximaal 4 g per dag."]);
+  assert.deepEqual(speakableParts("Dosis\\: 5 ml"), ["Dosis: 5 ml"]);
 });
 
 test("only a voice the device runs itself is used, the default one first", () => {

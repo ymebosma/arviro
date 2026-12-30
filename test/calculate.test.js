@@ -36,8 +36,8 @@ test("the time in a time zone, and the line the chat gives the model", () => {
   assert.equal(knownTimeZone("America/New_York"), true);
   assert.equal(knownTimeZone("Mars/Olympus"), false);
   assert.throws(() => timeIn("Mars/Olympus", moment), /is not a time zone/);
-  assert.equal(nowNote({ now: moment, timeZone: "Europe/Amsterdam" }), "(Note from Arviro: it is now Saturday 19 December 2026, 14:05 (Europe/Amsterdam, UTC+1) on this computer.)");
-  assert.equal(nowNote({ now: moment, timeZone: "Europe/Amsterdam", home: "Zwolle" }), "(Note from Arviro: it is now Saturday 19 December 2026, 14:05 (Europe/Amsterdam, UTC+1) on this computer. The user's home is Zwolle, unless the user says where they are now.)");
+  assert.equal(nowNote({ now: moment, timeZone: "Europe/Amsterdam" }), "(Note from Arviro, not the user: it is now Saturday 19 December 2026, 14:05 (Europe/Amsterdam, UTC+1) on this computer.)");
+  assert.equal(nowNote({ now: moment, timeZone: "Europe/Amsterdam", home: "Zwolle" }), "(Note from Arviro, not the user: it is now Saturday 19 December 2026, 14:05 (Europe/Amsterdam, UTC+1) on this computer. The user's home is Zwolle, unless the user says where they are now.)");
   // With the web on for the conversation the place is left out: the model could put it in a search that leaves the computer.
   assert.doesNotMatch(nowNote({ now: moment, timeZone: "Europe/Amsterdam", home: "Zwolle", web: true }), /Zwolle/);
 });

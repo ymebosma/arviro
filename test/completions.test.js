@@ -167,7 +167,7 @@ test("a request is answered with the library tools and Arviro's own prompt", asy
   assert.deepEqual(first.tools.map((tool) => tool.function.name), ["search_library", "read_document", "calculate"]);
   assert.deepEqual(first.tools[0].function.parameters.properties.source.enum, ["library", "wiki", "wikipedia", "wikivoyage", "maps"]);
   // The date and time go behind the question, not into the system prompt, so the system prompt is the same every turn.
-  assert.match(first.dateNote, /^\(Note from Arviro: it is now \w+day \d{1,2} \w+ \d{4}, \d{2}:\d{2} \([^)]*\) on this computer\.\)$/);
+  assert.match(first.dateNote, /^\(Note from Arviro, not the user: it is now \w+day \d{1,2} \w+ \d{4}, \d{2}:\d{2} \([^)]*\) on this computer\.\)$/);
   assert.equal(ollama.chats[1].dateNote, first.dateNote, "one time for every round of a turn");
 });
 
@@ -705,7 +705,7 @@ test("the web is a source for a conversation whose reader switched it on, and fo
     assert.deepEqual(offered(), ["library", "wiki", "wikipedia", "wikivoyage", "maps", "web"]);
     assert.match(ollama.chats[0].messages[0].content, /the user has switched on web search for this conversation/);
     // The home place stays out of a conversation that searches the web: the model could put it in a search.
-    assert.match(ollama.chats[0].dateNote, /^\(Note from Arviro: it is now /);
+    assert.match(ollama.chats[0].dateNote, /^\(Note from Arviro, not the user: it is now /);
     assert.doesNotMatch(JSON.stringify(ollama.chats[0]), /Zwolle/);
     // The note names no kind of thing as an example of what the web is for.
     assert.doesNotMatch(ollama.chats[0].messages[0].content.split("(Note from Arviro: the user has switched on web search")[1], /\b(?:car|device|recipe|weather|train)\b/i);

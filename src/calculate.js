@@ -183,5 +183,5 @@ export function localTimeZone() {
  */
 export function nowNote({ now = new Date(), timeZone = localTimeZone(), home = null, web = false } = {}) {
   const place = home && !web ? ` The user's home is ${home}, unless the user says where they are now.` : "";
-  return `(Note from Arviro: it is now ${timeIn(timeZone, now)} on this computer.${place})`;
+  return `(Note from Arviro, not the user: it is now ${timeIn(timeZone, now)} on this computer.${place})`;
 }

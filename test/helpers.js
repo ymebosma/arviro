@@ -414,7 +414,7 @@ export function startFakeKiwixTools() {
 export function takeDateNote(request) {
   for (const message of request.messages || []) {
     if (message.role !== "user" || typeof message.content !== "string") continue;
-    const at = message.content.lastIndexOf("\n\n(Note from Arviro: it is now ");
+    const at = message.content.lastIndexOf("\n\n(Note from Arviro, not the user: it is now ");
     if (at < 0) continue;
     request.dateNote = message.content.slice(at + 2);
     message.content = message.content.slice(0, at);

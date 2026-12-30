@@ -39,7 +39,8 @@ function withoutReferences(text) {
 
 /** The lines of an answer as they are read: a quote without its ">", a table row as its cells, a rule of a table not at all. */
 function readableLines(answer) {
-  return String(answer ?? "").split("\n").map((line) => {
+  // A Markdown escape (a backslash before "Dosis: 5 ml"'s colon) is the character behind it.
+  return String(answer ?? "").replace(/\\([^\p{L}\p{N}\s])/gu, "$1").split("\n").map((line) => {
     let start = 0;
     while (start < line.length && (line[start] === " " || line[start] === ">")) start += 1;
     const quoted = line.slice(0, start).includes(">");
@@ -64,10 +65,17 @@ export function speakableParts(answer) {
     const texts = block.type === "ul" || block.type === "ol" ? block.items.map(inlineText) : [inlineText(block.children)];
     for (const text of texts) {
       const trimmed = text.trim();
-      if (!trimmed || ARVIRO_NOTES.some((note) => trimmed.startsWith(note)) || SOURCES_LINE.test(trimmed)) continue;
-      const spoken = withoutReferences(trimmed);
+      if (!trimmed || ARVIRO_NOTES.some((note) => trimmed.startsWith(note))) continue;
+      // The sources line ends at its first full stop; what follows on the same line is read ("Bron: offline. Geef …").
+      let kept = trimmed;
+      if (SOURCES_LINE.test(kept)) {
+        const end = kept.indexOf(". ");
+        if (end < 0) continue;
+        kept = kept.slice(end + 2).trim();
+      }
+      const spoken = withoutReferences(kept);
       // What is left of a line of references ("Source: manuals/first-aid.md", "See https://…") says nothing aloud.
-      const shortened = spoken !== trimmed && (spoken.split(" ").length < 3 || spoken.endsWith(":"));
+      const shortened = spoken !== kept && (spoken.split(" ").length < 3 || spoken.endsWith(":"));
       if (!shortened && /[\p{L}\p{N}]/u.test(spoken)) parts.push(spoken);
     }
   }
@@ -94,38 +102,58 @@ const RUSSIAN = /[ыэъёЫЭЪЁ]/u;
 // The small words of the languages written in the Latin script that a translation is asked for most, and letters
 // that only some of them write: enough to tell a Spanish line from a Dutch one, for a paragraph of a few words.
 const SMALL_WORDS = {
-  nl: "de het een en van ik je niet is dat op te zijn met voor waar hoe wat er naar bij ook maar dit deze",
+  nl: "de het een en van ik je niet is dat op te zijn met voor waar hoe wat er naar bij ook maar dit deze of per in over tot als om uur dag keer geen meer stuks",
   en: "the and of to is in that it you for are with what where how this not be on your can",
   de: "der die das und ist nicht ich du sie ein eine wo wie was mit für auf zu den dem bitte",
-  fr: "le la les et est une un des du que qui pas où je vous il dans pour avec ce votre",
+  fr: "le la les et est une un des du que qui pas où je vous il dans pour avec ce votre l d qu",
   es: "el la los las y es un una que no dónde donde está por para con en mi más usted hay",
   it: "il lo gli e è un una che di non dove come per con sono questo",
   pt: "o os as e é um uma que de não onde como para com está você",
 };
 const WORDS = Object.fromEntries(Object.entries(SMALL_WORDS).map(([lang, words]) => [lang, new Set(words.split(" "))]));
+// Letters that only one of these languages writes count twice; those that Dutch writes too ("coördinaten", "à 2
+// per keer") count once.
 const LETTERS = [
-  { letters: "ñ¿¡", lang: "es" }, { letters: "ß", lang: "de" }, { letters: "äöü", lang: "de" },
-  { letters: "çèêàâœ", lang: "fr" }, { letters: "ãõ", lang: "pt" }, { letters: "ìò", lang: "it" },
+  { letters: "ñ¿¡", lang: "es", weight: 2 }, { letters: "ß", lang: "de", weight: 2 }, { letters: "ãõ", lang: "pt", weight: 2 },
+  { letters: "äöü", lang: "de", weight: 1 }, { letters: "çèêàâœ", lang: "fr", weight: 1 }, { letters: "ìò", lang: "it", weight: 1 },
 ];
+// A paragraph is read in another language than that of its answer only when its small words say so clearly.
+const MARGIN = 2;
 
-/** The language of a paragraph in the Latin script, by its small words, or null when they do not tell. */
-function latinLanguage(text, fallback) {
+/** How much a text looks like each language: each different small word once, and the letters only some write. */
+function latinScores(text) {
   const scores = Object.fromEntries(Object.keys(WORDS).map((lang) => [lang, 0]));
   const lower = String(text).toLowerCase();
-  for (const word of lower.split(/[^\p{L}]+/u)) for (const lang of Object.keys(WORDS)) if (WORDS[lang].has(word)) scores[lang] += 1;
-  for (const { letters, lang } of LETTERS) for (const letter of letters) if (lower.includes(letter)) scores[lang] += 2;
+  // "l'arrivée", "d'eau": the elided word counts by itself.
+  for (const word of new Set(lower.split(/[^\p{L}]+/u))) for (const lang of Object.keys(WORDS)) if (WORDS[lang].has(word)) scores[lang] += 1;
+  for (const { letters, lang, weight } of LETTERS) for (const letter of letters) if (lower.includes(letter)) scores[lang] += weight;
+  return scores;
+}
+
+/** The language of a text in the Latin script, by its small words, or null when they do not tell it from `base`. */
+function latinLanguage(text, base) {
+  const scores = latinScores(text);
   const [best, score] = Object.entries(scores).sort((a, b) => b[1] - a[1])[0];
-  const own = scores[String(fallback).toLowerCase().split("-")[0]] ?? 0;
-  // The reader's language wins a tie and a text with few small words.
-  return score >= 2 && score > own ? best : null;
+  const own = scores[String(base).toLowerCase().split("-")[0]] ?? 0;
+  return score >= 2 && score >= own + MARGIN ? best : null;
+}
+
+/**
+ * The language of an answer in the Latin script as a whole: its paragraphs together, so that a row of a table with
+ * "per" or "of" in it is read in the language of the answer around it. Null when the small words do not tell it
+ * from the reader's language.
+ */
+export function answerLanguage(parts, fallback) {
+  const latin = parts.filter((part) => !SCRIPTS.some(({ test }) => (String(part).match(test) || []).length > 0));
+  return latin.length ? latinLanguage(latin.join("\n"), fallback) : null;
 }
 
 /**
  * The languages to read a paragraph in, the best first: by its script where that tells (Cyrillic as Ukrainian or
- * Russian by the letters only one of them writes), by its small words for the Latin script, else `fallback` (the
- * reader's language).
+ * Russian by the letters only one of them writes), by its small words for the Latin script, else `base` (the
+ * language of the answer, answerLanguage) and `fallback` (the reader's language).
  */
-export function languagesOf(text, fallback) {
+export function languagesOf(text, fallback, base = fallback) {
   const value = String(text);
   const latin = (value.match(LATIN) || []).length;
   for (const { test, lang } of SCRIPTS) {
@@ -136,12 +164,12 @@ export function languagesOf(text, fallback) {
     if (lang) return lang;
     return UKRAINIAN.test(value) ? ["uk", "ru"] : RUSSIAN.test(value) ? ["ru", "uk"] : ["uk", "ru"];
   }
-  const found = latinLanguage(value, fallback);
-  return found ? [found, fallback] : [fallback];
+  const found = latinLanguage(value, base || fallback);
+  return [...new Set([found, base, fallback].filter(Boolean))];
 }
 
 /** The language a paragraph is read in, when the device has a voice for each. */
-export const languageOf = (text, fallback) => languagesOf(text, fallback)[0];
+export const languageOf = (text, fallback, base) => languagesOf(text, fallback, base)[0];
 
 /** The voice of the device for a language ("uk", "nl-NL"): one the device runs itself, of the region asked for first. */
 export function voiceFor(voices, lang) {
@@ -177,8 +205,10 @@ export function createReader({ synth = globalThis.speechSynthesis, Utterance = g
       stop();
       if (!available) return false;
       const voices = synth.getVoices();
-      const lines = speakableParts(answer).map((text) => {
-        const voice = languagesOf(text, language).map((lang) => voiceFor(voices, lang)).find(Boolean);
+      const parts = speakableParts(answer);
+      const base = answerLanguage(parts, language) || language;
+      const lines = parts.map((text) => {
+        const voice = languagesOf(text, language, base).map((lang) => voiceFor(voices, lang)).find(Boolean);
         return voice ? { text, voice } : null;
       }).filter(Boolean);
       if (!lines.length) return false;
