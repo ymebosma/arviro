@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createReader, languageOf, speakableParts, voiceFor } from "../src/ui/speech.js";
+import { createReader, languageOf, languagesOf, speakableParts, voiceFor } from "../src/ui/speech.js";
 
 test("what of an answer is read aloud: its text, without code, paths, links, notes and the sources line", () => {
   const answer = [
@@ -16,13 +16,45 @@ test("what of an answer is read aloud: its text, without code, paths, links, not
   assert.deepEqual(speakableParts(""), []);
 });
 
-test("the language of a paragraph goes by its script; a Latin text is read in the reader's language", () => {
+test("a dose, a fraction or a word with a slash is read: only what is surely a link, a path or a file is left out", () => {
+  // As measured on the owner's devices: these lost their doses.
+  for (const sentence of [
+    "Geef 15 mg/kg paracetamol, maximaal 4x/dag.",
+    "Kinderen: 10-15 mg/kg/keer, om de 6 uur.",
+    "Neem 1/2 tablet per 10 liter.",
+    "Gebruik 2 mg/l vrij chloor.",
+    "Bloeddruk 120/80 is normaal.",
+    "Bel de huisarts/huisartsenpost.",
+    "Voeg 1/2 liter toe en/of kook 5 min",
+  ]) assert.deepEqual(speakableParts(sentence), [sentence]);
+  assert.deepEqual(speakableParts("Koel de brandwond (manuals/first-aid.md) tien minuten, zie /kiwix/content/wiki/Burn en https://example.org/a of www.example.org."), ["Koel de brandwond tien minuten, zie en of"]);
+});
+
+test("a quote is read without its mark, a table by its cells, and only Arviro's own notes in brackets are left out", () => {
+  assert.deepEqual(speakableParts("Vertaling:\n\n> Ви тут у безпеці."), ["Vertaling:", "Ви тут у безпеці."]);
+  assert.deepEqual(speakableParts("| Stof | Dosis |\n|---|:---:|\n| Paracetamol | 15 mg/kg |"), ["Stof, Dosis.", "Paracetamol, 15 mg/kg."]);
+  assert.deepEqual(speakableParts("[Let op: niet geven bij allergie]"), ["[Let op: niet geven bij allergie]"]);
+  assert.deepEqual(speakableParts('Koel het.\n\n[Arviro did not find "x.md" among the documents searched or read in this conversation; check it before relying on it.]\n\n[The model kept writing the same words over and over and gave no answer. Try again.]'), ["Koel het."]);
+});
+
+test("the language of a paragraph goes by its script, and in the Latin script by its small words", () => {
   assert.equal(languageOf("Де найближчий лікар?", "nl"), "uk");
-  assert.equal(languageOf("Где ближайший врач?", "nl"), "ru");
+  assert.equal(languageOf("Где ближайший врач? Это важно.", "nl"), "ru");
+  // Ukrainian with a transcription in Latin letters behind it, and a short line that both languages could write.
+  assert.equal(languageOf("Ви тут у безпеці. → vi toet oe bezpetsi", "nl"), "uk");
+  assert.deepEqual(languagesOf("Вода тут", "nl"), ["uk", "ru"]);
   assert.equal(languageOf("Πού είναι ο γιατρός;", "nl"), "el");
   assert.equal(languageOf("最近的医生在哪里", "nl"), "zh");
   assert.equal(languageOf("お医者さんはどこですか", "nl"), "ja");
-  assert.equal(languageOf("¿Dónde está el médico?", "nl"), "nl");
+  // A translation in another language of the Latin script is read in that language; the reader's language wins when
+  // the small words do not tell.
+  assert.equal(languageOf("¿Dónde está el médico más cercano?", "nl-NL"), "es");
+  assert.equal(languageOf("Où est le médecin le plus proche ?", "nl-NL"), "fr");
+  assert.equal(languageOf("Wo ist der nächste Arzt?", "nl-NL"), "de");
+  assert.equal(languageOf("Where is the nearest doctor?", "nl-NL"), "en");
+  assert.equal(languageOf("Waar is de dichtstbijzijnde dokter?", "nl-NL"), "nl-NL");
+  assert.equal(languageOf("Vertaling in het Spaans:", "nl-NL"), "nl-NL");
+  assert.equal(languageOf("Paracetamol 500 mg", "nl-NL"), "nl-NL");
   // A word in another script inside a Dutch sentence does not change the language.
   assert.equal(languageOf("Het Oekraïense woord voor brood is хліб, uitgesproken als chlib.", "nl"), "nl");
 });
@@ -65,6 +97,10 @@ test("the reader reads paragraph by paragraph in the voice of each, says so when
   spoken.at(-1).onerror?.();
   assert.equal(ended, 2);
   assert.ok(cancelled >= 2);
+  // A short Cyrillic line goes to the Ukrainian or the Russian voice, whichever the device has.
+  const russianOnly = createReader({ synth: { ...synth, getVoices: () => [{ name: "ru", lang: "ru-RU", localService: true }] }, Utterance, language: "nl-NL" });
+  assert.equal(russianOnly.speak("Вода тут"), true);
+  assert.equal(spoken.at(-1).voice.name, "ru");
   // No voice for the language, or nothing to read: false, and nothing is spoken.
   const before = spoken.length;
   assert.equal(reader.speak("最近的医生在哪里"), false);

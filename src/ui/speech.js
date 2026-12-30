@@ -3,12 +3,15 @@
 // maker would send the text off the device, which does not fit an offline library.
 import { parseMarkdown } from "./markdown.js";
 
-// A path or a link is read as nothing: "manuals/first-aid.md", "/kiwix/content/…", "https://…".
+// What is surely a reference is not read: a link, a path from the root ("/kiwix/content/…"), a file name with the
+// ending of a document ("manuals/first-aid.md"). A word with a slash in it is otherwise read: a dose ("15 mg/kg",
+// "4x/dag", "1/2 tablet"), a blood pressure ("120/80") or "en/of" is worse missed than a path read aloud.
 const FILE_END = /\.(?:md|txt|pdf|html?|docx?|odt|epub|csv|json|zim|pbf)$/i;
 // The line that names the sources is for the reader's eyes, in the languages of the page.
 const SOURCES_LINE = /^(?:bron|bronnen|source|sources|quelle|quellen|référence|références|fuente|fuentes)\s?:/i;
-// Notes of Arviro in an answer ("[The answer was cut off …]") are for the reader's eyes.
-const NOTE_START = "[";
+// Arviro's own notes in an answer ("[The answer was cut off …]", "[Arviro did not find …]") are for the reader's
+// eyes; a note in square brackets that the model wrote ("[Let op: …]") is read.
+const ARVIRO_NOTES = ["[Arviro ", "[The answer ", "[The model "];
 
 /** The plain text of an inline Markdown tree. */
 function inlineText(parts) {
@@ -18,34 +21,50 @@ function inlineText(parts) {
 const OPENING = "(\"'`[";
 const CLOSING = ")\"'`].,;:!?";
 
-/** Whether a word is a path, a link or a file name. */
+/** Whether a word is surely a link, a path or a file name. */
 function isReference(word) {
   let start = 0;
   let end = word.length;
   while (start < end && OPENING.includes(word[start])) start += 1;
   while (end > start && CLOSING.includes(word[end - 1])) end -= 1;
   const bare = word.slice(start, end);
-  return bare.includes("://") || (bare.includes("/") && bare.length > 1) || FILE_END.test(bare);
+  return bare.includes("://") || bare.startsWith("www.") || (bare.startsWith("/") && bare.length > 1 && bare.indexOf("/", 1) > 0) || FILE_END.test(bare);
 }
 
-/** A text without its paths, links, file names and the brackets they leave empty. Linear: one pass over the words. */
+/** A text without its links, paths, file names and the brackets they leave empty. Linear: one pass over the words. */
 function withoutReferences(text) {
   const words = text.split(/\s+/).filter((word) => word && !isReference(word));
   return words.join(" ").replace(/\(\s*[,;:]?\s*\)/g, "").replace(/\s+([.,;:!?])/g, "$1").trim();
 }
 
+/** The lines of an answer as they are read: a quote without its ">", a table row as its cells, a rule of a table not at all. */
+function readableLines(answer) {
+  return String(answer ?? "").split("\n").map((line) => {
+    let start = 0;
+    while (start < line.length && (line[start] === " " || line[start] === ">")) start += 1;
+    const quoted = line.slice(0, start).includes(">");
+    const rest = quoted ? line.slice(start) : line;
+    const trimmed = rest.trim();
+    if (!trimmed.startsWith("|")) return rest;
+    const cells = trimmed.split("|").map((cell) => cell.trim()).filter(Boolean);
+    // "|---|:---:|": the rule under the head of a table.
+    if (cells.every((cell) => /^:?-+:?$/.test(cell))) return "";
+    return `${cells.join(", ")}.`;
+  }).join("\n");
+}
+
 /**
- * What of an answer is read aloud, paragraph by paragraph: the text of its paragraphs, headings and list items,
- * without code, paths, links, file names and Arviro's notes in square brackets.
+ * What of an answer is read aloud, paragraph by paragraph: the text of its paragraphs, headings, list items, quotes
+ * and table rows, without code, links, paths, file names, the sources line and Arviro's notes.
  */
 export function speakableParts(answer) {
   const parts = [];
-  for (const block of parseMarkdown(String(answer ?? ""))) {
+  for (const block of parseMarkdown(readableLines(answer))) {
     if (block.type === "pre") continue;
     const texts = block.type === "ul" || block.type === "ol" ? block.items.map(inlineText) : [inlineText(block.children)];
     for (const text of texts) {
       const trimmed = text.trim();
-      if (!trimmed || (trimmed.startsWith(NOTE_START) && trimmed.endsWith("]")) || SOURCES_LINE.test(trimmed)) continue;
+      if (!trimmed || ARVIRO_NOTES.some((note) => trimmed.startsWith(note)) || SOURCES_LINE.test(trimmed)) continue;
       const spoken = withoutReferences(trimmed);
       // What is left of a line of references ("Source: manuals/first-aid.md", "See https://…") says nothing aloud.
       const shortened = spoken !== trimmed && (spoken.split(" ").length < 3 || spoken.endsWith(":"));
@@ -55,33 +74,74 @@ export function speakableParts(answer) {
   return parts;
 }
 
-// Scripts that tell the language of a paragraph by themselves; a text in the Latin script is read in the reader's
-// language, since Dutch and Spanish cannot be told apart by their letters.
+// Scripts that tell the language of a paragraph by themselves.
 const SCRIPTS = [
-  { test: /[\u3040-\u30ff]/u, lang: "ja" },
-  { test: /[\uac00-\ud7af]/u, lang: "ko" },
-  { test: /\p{Script=Han}/u, lang: "zh" },
-  { test: /[іїєґІЇЄҐ]/u, lang: "uk" },
-  { test: /\p{Script=Cyrillic}/u, lang: "ru" },
-  { test: /\p{Script=Greek}/u, lang: "el" },
-  { test: /\p{Script=Arabic}/u, lang: "ar" },
-  { test: /\p{Script=Hebrew}/u, lang: "he" },
-  { test: /\p{Script=Thai}/u, lang: "th" },
-  { test: /\p{Script=Devanagari}/u, lang: "hi" },
+  { test: /[\u3040-\u30ff]/gu, lang: ["ja"] },
+  { test: /[\uac00-\ud7af]/gu, lang: ["ko"] },
+  { test: /\p{Script=Han}/gu, lang: ["zh"] },
+  { test: /\p{Script=Cyrillic}/gu, lang: null },
+  { test: /\p{Script=Greek}/gu, lang: ["el"] },
+  { test: /\p{Script=Arabic}/gu, lang: ["ar"] },
+  { test: /\p{Script=Hebrew}/gu, lang: ["he"] },
+  { test: /\p{Script=Thai}/gu, lang: ["th"] },
+  { test: /\p{Script=Devanagari}/gu, lang: ["hi"] },
 ];
 const LATIN = /\p{Script=Latin}/gu;
+// Letters that only Ukrainian or only Russian writes; a short text has neither, and is read in either voice.
+const UKRAINIAN = /[іїєґІЇЄҐ]/u;
+const RUSSIAN = /[ыэъёЫЭЪЁ]/u;
 
-/** The language to read a paragraph in: by its script where that tells, else `fallback` (the reader's language). */
-export function languageOf(text, fallback) {
-  const latin = (String(text).match(LATIN) || []).length;
-  for (const { test, lang } of SCRIPTS) {
-    const global = new RegExp(test.source, "gu");
-    const count = (String(text).match(global) || []).length;
-    // A word or two in another script in a Latin paragraph ("the word хліб") does not make it that language.
-    if (count > 0 && count >= latin / 2) return lang;
-  }
-  return fallback;
+// The small words of the languages written in the Latin script that a translation is asked for most, and letters
+// that only some of them write: enough to tell a Spanish line from a Dutch one, for a paragraph of a few words.
+const SMALL_WORDS = {
+  nl: "de het een en van ik je niet is dat op te zijn met voor waar hoe wat er naar bij ook maar dit deze",
+  en: "the and of to is in that it you for are with what where how this not be on your can",
+  de: "der die das und ist nicht ich du sie ein eine wo wie was mit für auf zu den dem bitte",
+  fr: "le la les et est une un des du que qui pas où je vous il dans pour avec ce votre",
+  es: "el la los las y es un una que no dónde donde está por para con en mi más usted hay",
+  it: "il lo gli e è un una che di non dove come per con sono questo",
+  pt: "o os as e é um uma que de não onde como para com está você",
+};
+const WORDS = Object.fromEntries(Object.entries(SMALL_WORDS).map(([lang, words]) => [lang, new Set(words.split(" "))]));
+const LETTERS = [
+  { letters: "ñ¿¡", lang: "es" }, { letters: "ß", lang: "de" }, { letters: "äöü", lang: "de" },
+  { letters: "çèêàâœ", lang: "fr" }, { letters: "ãõ", lang: "pt" }, { letters: "ìò", lang: "it" },
+];
+
+/** The language of a paragraph in the Latin script, by its small words, or null when they do not tell. */
+function latinLanguage(text, fallback) {
+  const scores = Object.fromEntries(Object.keys(WORDS).map((lang) => [lang, 0]));
+  const lower = String(text).toLowerCase();
+  for (const word of lower.split(/[^\p{L}]+/u)) for (const lang of Object.keys(WORDS)) if (WORDS[lang].has(word)) scores[lang] += 1;
+  for (const { letters, lang } of LETTERS) for (const letter of letters) if (lower.includes(letter)) scores[lang] += 2;
+  const [best, score] = Object.entries(scores).sort((a, b) => b[1] - a[1])[0];
+  const own = scores[String(fallback).toLowerCase().split("-")[0]] ?? 0;
+  // The reader's language wins a tie and a text with few small words.
+  return score >= 2 && score > own ? best : null;
 }
+
+/**
+ * The languages to read a paragraph in, the best first: by its script where that tells (Cyrillic as Ukrainian or
+ * Russian by the letters only one of them writes), by its small words for the Latin script, else `fallback` (the
+ * reader's language).
+ */
+export function languagesOf(text, fallback) {
+  const value = String(text);
+  const latin = (value.match(LATIN) || []).length;
+  for (const { test, lang } of SCRIPTS) {
+    const count = (value.match(test) || []).length;
+    // A word or two in another script in a Latin paragraph ("the word хліб") does not make it that language;
+    // a transcription in Latin letters behind a line in another script does not take it away.
+    if (count === 0 || count < latin / 3) continue;
+    if (lang) return lang;
+    return UKRAINIAN.test(value) ? ["uk", "ru"] : RUSSIAN.test(value) ? ["ru", "uk"] : ["uk", "ru"];
+  }
+  const found = latinLanguage(value, fallback);
+  return found ? [found, fallback] : [fallback];
+}
+
+/** The language a paragraph is read in, when the device has a voice for each. */
+export const languageOf = (text, fallback) => languagesOf(text, fallback)[0];
 
 /** The voice of the device for a language ("uk", "nl-NL"): one the device runs itself, of the region asked for first. */
 export function voiceFor(voices, lang) {
@@ -118,7 +178,7 @@ export function createReader({ synth = globalThis.speechSynthesis, Utterance = g
       if (!available) return false;
       const voices = synth.getVoices();
       const lines = speakableParts(answer).map((text) => {
-        const voice = voiceFor(voices, languageOf(text, language));
+        const voice = languagesOf(text, language).map((lang) => voiceFor(voices, lang)).find(Boolean);
         return voice ? { text, voice } : null;
       }).filter(Boolean);
       if (!lines.length) return false;
