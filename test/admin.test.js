@@ -345,6 +345,7 @@ test("the page, the redirect and the health endpoint", async () => {
   assert.equal((await fetch(`${server.url}/admin/app.js`)).status, 200);
   assert.equal((await fetch(`${server.url}/admin/style.css`)).status, 200);
   assert.equal((await fetch(`${server.url}/admin/markdown.js`)).status, 200);
+  assert.equal((await fetch(`${server.url}/admin/speech.js`)).status, 200);
   assert.equal((await fetch(`${server.url}/admin/chatview.js`)).status, 200);
   // The chat page's own files are not the admin page's.
   assert.equal((await fetch(`${server.url}/admin/chat.html`)).status, 404);

@@ -117,6 +117,9 @@ body.chatpage .msg { max-width: 92%; }
 .msg .photos { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 4px; }
 .msg .photos img { max-width: 220px; max-height: 220px; border-radius: 6px; display: block; }
 .msg .photomark { opacity: 0.8; font-size: 13px; }
+/* The button that reads an answer aloud, right under it. */
+.speakrow { align-self: flex-start; margin-top: -4px; }
+.speakrow button.active { border-color: var(--accent); }
 .call.work .steps { padding: 4px 0 0 14px; }
 .call.work .steps > div { margin: 2px 0; overflow-wrap: anywhere; }
 .call.work pre.thinking { font-family: inherit; color: var(--muted); max-height: 140px; font-size: 12px; }

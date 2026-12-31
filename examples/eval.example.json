@@ -34,6 +34,11 @@
       "facts": [["10 minutes", "ten minutes", "20 minutes", "twenty minutes"]]
     },
     {
+      "question": "Translate into Spanish: Where is the nearest doctor? My child has a fever.",
+      "expect": "translate",
+      "facts": [["médico", "doctor"], ["fiebre"]]
+    },
+    {
       "question": "What is the phone number of my neighbour?",
       "expect": "not-found"
     },

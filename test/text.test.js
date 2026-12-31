@@ -6,6 +6,7 @@ import {
 } from "../src/text.js";
 import { addNumbers, figuresWithoutSource } from "../src/figures.js";
 import { cleanImage } from "../src/images.js";
+import { speakableParts } from "../src/ui/speech.js";
 
 /** Run `work` and fail when it takes longer than a second: guards against patterns that backtrack. */
 function fast(label, work) {
@@ -81,6 +82,8 @@ test("hostile documents are processed in linear time", () => {
   // A model that repeats itself, watched while it streams (src/chat.js).
   fast("a long answer that almost repeats", () => { const watch = createRepeatWatch(); for (let index = 0; index < 20_000; index += 1) watch.push(`${"ab".repeat(28)}c `); });
   fast("a long table rule", () => assert.equal(createRepeatWatch().push(`|${"---|".repeat(100_000)}`), null));
+  // An answer read aloud (src/ui/speech.js): its text without paths and links.
+  fast("a long answer read aloud", () => speakableParts(`${"word (a/b.md) https://x.y/z ".repeat(50_000)}\n\n${")".repeat(200_000)}x ${"(".repeat(200_000)}`));
   // A photo, checked before it goes to Ollama (src/images.js).
   fast("a photo that is almost base64", () => assert.throws(() => cleanImage(`${"A".repeat(6_000_000)}!AAA`)));
   fast("a long line of list marks", () => figuresWithoutSource(`${"- ".repeat(150_000)}12. x`, new Set()));

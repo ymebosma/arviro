@@ -44,7 +44,7 @@ const TEXTS = {
       calculated: (expression, zone) => [expression ? `Uitgerekend: ${expression}` : "", zone ? `De tijd opgezocht in ${zone}` : ""].filter(Boolean).join("; "),
       readList: "Gelezen", noLookup: "Bij dit antwoord is niets opgezocht in de bibliotheek.", lookups: (count) => `${count} keer opgezocht`,
       token: "Voer eerst het token van de server in.", failed: (status) => `De server antwoordde ${status}.`,
-      photo: "Foto", removePhoto: "Foto weghalen", photos: (count) => (count === 1 ? "[foto]" : `[${count} foto's]`), photoFailed: "Deze foto kon niet worden geopend.",
+      photo: "Foto", removePhoto: "Foto weghalen", photos: (count) => (count === 1 ? "[foto]" : `[${count} foto's]`), photoFailed: "Deze foto kon niet worden geopend.", readAloud: "Voorlezen", stopReading: "Stop", noVoice: "Dit apparaat heeft geen stem voor deze taal.",
     },
   },
   de: {
@@ -62,7 +62,7 @@ const TEXTS = {
       calculated: (expression, zone) => [expression ? `Berechnet: ${expression}` : "", zone ? `Die Uhrzeit in ${zone} nachgesehen` : ""].filter(Boolean).join("; "),
       readList: "Gelesen", noLookup: "Für diese Antwort wurde nichts in der Bibliothek nachgeschlagen.", lookups: (count) => `${count} Mal nachgeschlagen`,
       token: "Gib zuerst das Token des Servers ein.", failed: (status) => `Der Server antwortete mit ${status}.`,
-      photo: "Foto", removePhoto: "Foto entfernen", photos: (count) => (count === 1 ? "[Foto]" : `[${count} Fotos]`), photoFailed: "Dieses Foto ließ sich nicht öffnen.",
+      photo: "Foto", removePhoto: "Foto entfernen", photos: (count) => (count === 1 ? "[Foto]" : `[${count} Fotos]`), photoFailed: "Dieses Foto ließ sich nicht öffnen.", readAloud: "Vorlesen", stopReading: "Stopp", noVoice: "Dieses Gerät hat keine Stimme für diese Sprache.",
     },
   },
   fr: {
@@ -80,7 +80,7 @@ const TEXTS = {
       calculated: (expression, zone) => [expression ? `Calcul : ${expression}` : "", zone ? `Heure consultée pour ${zone}` : ""].filter(Boolean).join(" ; "),
       readList: "Lu", noLookup: "Rien n'a été cherché dans la bibliothèque pour cette réponse.", lookups: (count) => (count === 1 ? "1 recherche" : `${count} recherches`),
       token: "Saisissez d'abord le jeton du serveur.", failed: (status) => `Le serveur a répondu ${status}.`,
-      photo: "Photo", removePhoto: "Retirer la photo", photos: (count) => (count === 1 ? "[photo]" : `[${count} photos]`), photoFailed: "Impossible d'ouvrir cette photo.",
+      photo: "Photo", removePhoto: "Retirer la photo", photos: (count) => (count === 1 ? "[photo]" : `[${count} photos]`), photoFailed: "Impossible d'ouvrir cette photo.", readAloud: "Lire à voix haute", stopReading: "Arrêter", noVoice: "Cet appareil n'a pas de voix pour cette langue.",
     },
   },
 };
