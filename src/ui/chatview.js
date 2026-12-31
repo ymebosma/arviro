@@ -124,6 +124,14 @@ function renderMarkdown(text) {
     if (block.type === "pre") return el("pre", { text: block.children[0] });
     if (block.type === "h") return el(`h${Math.min(block.level + 2, 6)}`, { dir: "auto" }, renderInline(block.children));
     if (block.type === "ul" || block.type === "ol") return el(block.type, {}, block.items.map((item) => el("li", { dir: "auto" }, renderInline(item))));
+    // A table in a frame of its own that scrolls sideways on a narrow screen, so that a dose table stays a table.
+    if (block.type === "table") {
+      const cell = (tag, parts, column) => el(tag, { dir: "auto", class: `align-${block.align[column]}` }, renderInline(parts));
+      return el("div", { class: "tablewrap" }, el("table", {}, [
+        el("thead", {}, el("tr", {}, block.head.map((parts, column) => cell("th", parts, column)))),
+        el("tbody", {}, block.rows.map((row) => el("tr", {}, row.map((parts, column) => cell("td", parts, column))))),
+      ]));
+    }
     return el("p", { dir: "auto" }, renderInline(block.children));
   });
 }
