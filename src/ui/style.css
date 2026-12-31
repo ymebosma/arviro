@@ -78,7 +78,7 @@ textarea { font: inherit; padding: 7px 10px; border: 1px solid var(--line); bord
 .msg.user { align-self: flex-end; background: var(--accent); color: var(--accent-text); }
 .msg.assistant { align-self: flex-start; background: var(--code); white-space: normal; }
 .msg.assistant p { margin: 0 0 8px; }
-.msg.assistant p:last-child, .msg.assistant ul:last-child, .msg.assistant ol:last-child { margin-bottom: 0; }
+.msg.assistant p:last-child, .msg.assistant ul:last-child, .msg.assistant ol:last-child, .msg.assistant .tablewrap:last-child { margin-bottom: 0; }
 .msg.assistant ul, .msg.assistant ol { margin: 0 0 8px; padding-left: 22px; }
 .msg.assistant h3, .msg.assistant h4, .msg.assistant h5, .msg.assistant h6 { margin: 6px 0 4px; font-size: 15px; }
 .msg.assistant pre { background: var(--card); }
@@ -121,6 +121,14 @@ body.chatpage .msg { max-width: 92%; }
 .speakrow { align-self: flex-start; margin-top: -4px; }
 .speakrow button.active { border-color: var(--accent); }
 .speaknote { margin-left: 8px; font-size: 13px; }
+/* A table in an answer: in a frame that scrolls sideways when it is wider than the bubble. */
+.msg .tablewrap { overflow-x: auto; max-width: 100%; margin: 6px 0; white-space: normal; }
+.msg table { border-collapse: collapse; font-size: 14px; }
+/* A cell breaks between words only ("tabletten", not "tablett-en"); a table wider than the bubble scrolls. */
+.msg th, .msg td { border: 1px solid var(--line); padding: 4px 8px; vertical-align: top; overflow-wrap: normal; word-break: normal; min-width: 4em; }
+.msg th { font-weight: 600; background: var(--card); }
+.msg .align-center { text-align: center; }
+.msg .align-right { text-align: right; }
 /* A question to translate: the language it goes into, above its text. */
 .msg .translatemark { opacity: 0.8; font-size: 13px; }
 .translaterow { white-space: nowrap; }

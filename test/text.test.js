@@ -6,6 +6,7 @@ import {
 } from "../src/text.js";
 import { addNumbers, figuresWithoutSource } from "../src/figures.js";
 import { cleanImage } from "../src/images.js";
+import { parseMarkdown } from "../src/ui/markdown.js";
 import { speakableParts } from "../src/ui/speech.js";
 
 /** Run `work` and fail when it takes longer than a second: guards against patterns that backtrack. */
@@ -82,6 +83,9 @@ test("hostile documents are processed in linear time", () => {
   // A model that repeats itself, watched while it streams (src/chat.js).
   fast("a long answer that almost repeats", () => { const watch = createRepeatWatch(); for (let index = 0; index < 20_000; index += 1) watch.push(`${"ab".repeat(28)}c `); });
   fast("a long table rule", () => assert.equal(createRepeatWatch().push(`|${"---|".repeat(100_000)}`), null));
+  // A table in an answer (src/ui/markdown.js): very many rows, and a rule of very many dashes and bars.
+  fast("a very long table", () => parseMarkdown(`| a | b |\n|---|---|\n${"| 1 | 2 \\| x |\n".repeat(100_000)}`));
+  fast("a very long table rule", () => parseMarkdown(`| a |\n|${"-|".repeat(200_000)}:${" ".repeat(100_000)}x`));
   // An answer read aloud (src/ui/speech.js): its text without paths and links.
   fast("a long answer read aloud", () => speakableParts(`${"word (a/b.md) https://x.y/z ".repeat(50_000)}\n\n${")".repeat(200_000)}x ${"(".repeat(200_000)}`));
   // A photo, checked before it goes to Ollama (src/images.js).

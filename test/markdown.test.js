@@ -29,3 +29,24 @@ test("a long answer with many markers is handled in linear time", () => {
   parseMarkdown(text);
   assert.ok(performance.now() - started < 500);
 });
+
+test("a table: its head, the alignment of its rule and its rows, every row as wide as the head", () => {
+  const blocks = parseMarkdown("Doses:\n\n| Leeftijd | Dosis | Max. per dag |\n|---|:---:|--:|\n| 6–9 jaar | 250 mg | 4× |\n| Volwassen | **500–1000 mg** |\n| 1 | 2 | 3 | 4 |\n\nNa de tabel.");
+  assert.deepEqual(blocks.map((block) => block.type), ["p", "table", "p"]);
+  const [, table] = blocks;
+  assert.deepEqual(table.align, ["left", "center", "right"]);
+  assert.deepEqual(table.head, [["Leeftijd"], ["Dosis"], ["Max. per dag"]]);
+  assert.deepEqual(table.rows, [
+    [["6–9 jaar"], ["250 mg"], ["4×"]],
+    [["Volwassen"], [{ type: "b", children: ["500–1000 mg"] }], []],
+    [["1"], ["2"], ["3"]],
+  ]);
+  // Without outer bars, with an escaped bar in a cell; the table ends at the first line without a bar.
+  assert.deepEqual(parseMarkdown("a | b\n---|---\n1 | 2 \\| 3\n4"), [
+    { type: "table", align: ["left", "left"], head: [["a"], ["b"]], rows: [[["1"], ["2 | 3"]]] },
+    { type: "p", children: ["4"] },
+  ]);
+  // Bars without a rule under them, or a rule of another width: no table, the lines as they are.
+  assert.deepEqual(parseMarkdown("| geen | tabel |\nzomaar een regel").map((block) => block.type), ["p"]);
+  assert.deepEqual(parseMarkdown("| a | b |\n|---|---|---|\n| 1 | 2 |").map((block) => block.type), ["p"]);
+});
