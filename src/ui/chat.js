@@ -2,7 +2,7 @@
 // The addresses are relative, so the same page serves /chat/ (all sources) and /public/chat/ (public sources).
 // Earlier conversations are kept in this browser only; the server gets a conversation when a question is sent.
 import { createChatView, createPhotoPicker, el, LABELS } from "./chatview.js";
-import { LANGUAGES, languageByCode } from "./languages.js";
+import { LANGUAGES, languageByCode, textToTranslate } from "./languages.js";
 
 const $ = (selector) => document.querySelector(selector);
 const STORE = `arviro-conversations:${location.pathname}`;
@@ -124,7 +124,10 @@ function remember(history) {
     state.current = { id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, title: "", updated: 0, messages: [] };
     state.conversations.push(state.current);
   }
-  const first = messages.find((message) => message.role === "user")?.content.replace(/\s+/g, " ").trim() || labels.photos(1);
+  // A question to translate is listed by its language and its text, not by the words the model gets in front of it.
+  const opening = messages.find((message) => message.role === "user");
+  const into = languageByCode(opening?.translate);
+  const first = (into ? `→ ${into.native}: ${textToTranslate(into, opening.content)}` : opening?.content || "").replace(/\s+/g, " ").trim() || labels.photos(1);
   state.current.title = first.length > TITLE_CHARS ? `${first.slice(0, TITLE_CHARS)}…` : first;
   state.current.updated = Date.now();
   state.current.messages = messages;

@@ -89,11 +89,14 @@ const SCRIPTS = [
   { test: /\p{Script=Han}/gu, lang: ["zh"] },
   { test: /\p{Script=Cyrillic}/gu, lang: null },
   { test: /\p{Script=Greek}/gu, lang: ["el"] },
-  { test: /\p{Script=Arabic}/gu, lang: ["ar"] },
+  { test: /\p{Script=Arabic}/gu, lang: "arabic" },
   { test: /\p{Script=Hebrew}/gu, lang: ["he"] },
   { test: /\p{Script=Thai}/gu, lang: ["th"] },
   { test: /\p{Script=Devanagari}/gu, lang: ["hi"] },
+  { test: /\p{Script=Ethiopic}/gu, lang: ["ti", "am"] },
 ];
+// Letters of the Arabic script that Persian writes and Arabic does not.
+const PERSIAN = /[پچژگکی]/u;
 const LATIN = /\p{Script=Latin}/gu;
 // Letters that only Ukrainian or only Russian writes; a short text has neither, and is read in either voice.
 const UKRAINIAN = /[іїєґІЇЄҐ]/u;
@@ -170,6 +173,7 @@ export function languagesOf(text, fallback, base = fallback) {
     // A word or two in another script in a Latin paragraph ("the word хліб") does not make it that language;
     // a transcription in Latin letters behind a line in another script does not take it away.
     if (count === 0 || count < latin / 3) continue;
+    if (lang === "arabic") return PERSIAN.test(value) ? ["fa", "ar"] : ["ar", "fa"];
     if (lang) return lang;
     return UKRAINIAN.test(value) ? ["uk", "ru"] : RUSSIAN.test(value) ? ["ru", "uk"] : ["uk", "ru"];
   }
@@ -195,7 +199,7 @@ export function voiceFor(voices, lang) {
  * The reader of a page: one answer at a time. `speak(answer, onDone, { lang })` reads it, paragraph by paragraph in the
  * voice of its language (`lang`: the language the answer is in, as a translation says it), and returns { started,
  * missing }: whether anything is read, and the languages the device has no voice for (a paragraph in one of them is
- * read in the reader's language, or left out); `stop()` ends it.
+ * left out); `stop()` ends it.
  */
 export function createReader({ synth = globalThis.speechSynthesis, Utterance = globalThis.SpeechSynthesisUtterance, language = globalThis.navigator?.language || "en" } = {}) {
   let done = null;
@@ -223,10 +227,14 @@ export function createReader({ synth = globalThis.speechSynthesis, Utterance = g
       const lines = parts.map((text) => {
         const wanted = languagesOf(text, language, base);
         const voice = wanted.map((code) => voiceFor(voices, code)).find(Boolean);
-        // A paragraph read by the reader's own voice, or not at all, though it is in another language: say so.
+        // A paragraph in another language that only the reader's own voice could read is not read (a Dutch voice
+        // reading Somali or Tigrinya helps no one), and the line under the button names its language.
         const first = String(wanted[0]).toLowerCase().split("-")[0];
         const used = voice ? String(voice.lang).toLowerCase().replace("_", "-").split("-")[0] : null;
-        if (first !== own && (!voice || used === own)) missing.add(first);
+        if (first !== own && (!voice || used === own)) {
+          missing.add(first);
+          return null;
+        }
         return voice ? { text, voice } : null;
       }).filter(Boolean);
       if (!lines.length) return { started: false, missing: [...missing] };

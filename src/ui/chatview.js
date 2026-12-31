@@ -118,12 +118,13 @@ function renderInline(parts) {
   });
 }
 
+/** Each block takes the direction of its own text: an Arabic or Persian line reads from the right, a Dutch one beside it from the left. */
 function renderMarkdown(text) {
   return parseMarkdown(text).map((block) => {
     if (block.type === "pre") return el("pre", { text: block.children[0] });
-    if (block.type === "h") return el(`h${Math.min(block.level + 2, 6)}`, {}, renderInline(block.children));
-    if (block.type === "ul" || block.type === "ol") return el(block.type, {}, block.items.map((item) => el("li", {}, renderInline(item))));
-    return el("p", {}, renderInline(block.children));
+    if (block.type === "h") return el(`h${Math.min(block.level + 2, 6)}`, { dir: "auto" }, renderInline(block.children));
+    if (block.type === "ul" || block.type === "ol") return el(block.type, {}, block.items.map((item) => el("li", { dir: "auto" }, renderInline(item))));
+    return el("p", { dir: "auto" }, renderInline(block.children));
   });
 }
 
@@ -164,7 +165,8 @@ export function createChatView({ list, quiet = false, labels = {}, shown = (text
     if (language) node.append(el("div", { class: "translatemark", text: `→ ${language.native}` }));
     if (images.length) node.append(el("div", { class: "photos" }, images.map((image) => el("img", { src: image, alt: words.photo }))));
     else if (photos) node.append(el("div", { class: "photomark", text: words.photos(photos) }));
-    if (text) node.append(document.createTextNode(text));
+    // The text in an element of its own, with the direction of its own script: the mark above it does not set it.
+    if (text) node.append(el("div", { dir: "auto", text }));
     node.scrollIntoView({ block: "end" });
     return node;
   }
