@@ -1,6 +1,7 @@
 // A conversation on a page: the bubbles, the model's work (thinking, lookups, notes) and one turn sent to the
 // server. Used by the Chat tab of the admin page and by the chat page (chat.html).
 import { parseMarkdown } from "./markdown.js";
+import { languageByCode, textToTranslate, translateRequest } from "./languages.js";
 import { createReader } from "./speech.js";
 
 export function el(tag, attributes = {}, children = []) {
@@ -37,6 +38,7 @@ export const LABELS = Object.freeze({
   readAloud: "Read aloud",
   stopReading: "Stop",
   noVoice: "This device has no voice for this language.",
+  missingVoice: (names) => `No voice on this device for: ${names}.`,
 });
 
 // A photo for a question: drawn again in the browser at most this many pixels on its long side, as JPEG. Drawing it
@@ -155,9 +157,11 @@ export function createChatView({ list, quiet = false, labels = {}, shown = (text
     return node;
   }
 
-  /** A question: its photos above its text, or, for a conversation kept without them, how many there were. */
-  function addQuestion(text, images = [], photos = 0) {
+  /** A question: its photos above its text, or, for a conversation kept without them, how many there were; for a
+   * question to translate, the language it goes into. */
+  function addQuestion(text, images = [], photos = 0, language = null) {
     const node = addBubble("user");
+    if (language) node.append(el("div", { class: "translatemark", text: `→ ${language.native}` }));
     if (images.length) node.append(el("div", { class: "photos" }, images.map((image) => el("img", { src: image, alt: words.photo }))));
     else if (photos) node.append(el("div", { class: "photomark", text: words.photos(photos) }));
     if (text) node.append(document.createTextNode(text));
@@ -175,14 +179,18 @@ export function createChatView({ list, quiet = false, labels = {}, shown = (text
     : name === "read_document" ? words.read(args.source || "", args.path || "", args.offset || 0)
       : name === "calculate" ? words.calculated(args.expression || "", args.timeZone || "") : `${name} ${JSON.stringify(args)}`);
 
-  /** Under an answer: a button that reads it aloud, when the browser can. */
-  function addSpeak(bubble) {
+  /** Under an answer: a button that reads it aloud, when the browser can; `lang`: the language of a translation. */
+  function addSpeak(bubble, lang = null) {
     if (!reader.available || !bubble.isConnected || !bubble.dataset.raw) return;
     const button = el("button", { type: "button", class: "secondary small speak", text: words.readAloud });
+    const remark = el("span", { class: "muted speaknote" });
     const idle = () => { button.textContent = words.readAloud; button.classList.remove("active"); };
     button.addEventListener("click", () => {
       if (button.classList.contains("active")) return reader.stop();
-      if (reader.speak(shown(bubble.dataset.raw), idle)) {
+      const { started, missing } = reader.speak(shown(bubble.dataset.raw), idle, { lang });
+      // A language without a voice on the device is said, so that a French line read by a Dutch voice is no surprise.
+      remark.textContent = missing.length ? words.missingVoice(missing.map((code) => languageByCode(code)?.native || code).join(", ")) : "";
+      if (started) {
         button.textContent = words.stopReading;
         button.classList.add("active");
       } else {
@@ -191,7 +199,7 @@ export function createChatView({ list, quiet = false, labels = {}, shown = (text
         setTimeout(() => { button.disabled = false; idle(); }, 4000);
       }
     });
-    bubble.after(el("div", { class: "speakrow" }, button));
+    bubble.after(el("div", { class: "speakrow" }, [button, remark]));
   }
 
   /** Under an answer: the documents the model actually opened, and (not on a quiet page) those it only saw in search results. */
@@ -200,7 +208,8 @@ export function createChatView({ list, quiet = false, labels = {}, shown = (text
     const lines = [];
     if (turn.read?.length) lines.push(`${words.readList}: ${turn.read.map(quiet ? (item) => item.title || item.path || item.source : name).join("; ")}`);
     if (!quiet && turn.seen?.length) lines.push(`${words.seenList}: ${turn.seen.slice(0, 6).map(name).join("; ")}${turn.seen.length > 6 ? "; …" : ""}`);
-    if (!turn.looked && !turn.read?.length) lines.push(words.noLookup);
+    // A translation looks nothing up, and says nothing about it.
+    if (!turn.looked && !turn.read?.length && !turn.translated) lines.push(words.noLookup);
     if (!lines.length) return;
     const node = el("div", { class: "msg sources muted" }, lines.map((line) => el("div", { text: line })));
     if (bubble.isConnected) bubble.after(node);
@@ -223,13 +232,16 @@ export function createChatView({ list, quiet = false, labels = {}, shown = (text
     view.documents = new Map(Object.entries(documents));
     for (const message of messages) {
       const photos = message.role === "user" && Number.isInteger(message.photos) && message.photos > 0 ? message.photos : 0;
-      if (message.role === "user") addQuestion(message.content, [], photos);
+      // A question to translate and its translation keep the language they were asked for.
+      const language = languageByCode(message.translate) || languageByCode(message.translated);
+      if (message.role === "user") addQuestion(language ? textToTranslate(language, message.content) : message.content, [], photos, language);
       else if (message.role === "assistant" && message.content) {
         const bubble = addBubble("assistant");
         setAnswer(bubble, message.content);
-        addSpeak(bubble);
+        addSpeak(bubble, language?.code || null);
       } else continue;
-      view.history.push({ role: message.role, content: message.content, ...(photos ? { photos } : {}) });
+      const kept = message.role === "user" ? (language ? { translate: language.code } : {}) : (language ? { translated: language.code } : {});
+      view.history.push({ role: message.role, content: message.content, ...(photos ? { photos } : {}), ...kept });
     }
   };
 
@@ -243,12 +255,15 @@ export function createChatView({ list, quiet = false, labels = {}, shown = (text
    * @param {() => object} [request.headers]  headers besides the content type (a token)
    * @param {(history: object[]) => object} request.body  the request body for a conversation
    * @param {string[]} [images]  photos with the question, as data: URLs (createPhotoPicker)
+   * @param {object} [options]
+   * @param {object|null} [options.translate]  a language of languages.js: the question is a text to translate into it;
+   *   the conversation keeps it as "Translate into …:" with the text, so that a later turn understands it
    */
-  view.send = async (text, { url, headers = () => ({}), body }, images = []) => {
+  view.send = async (text, { url, headers = () => ({}), body }, images = [], { translate = null } = {}) => {
     if ((!text && !images.length) || view.busy) return;
-    view.history.push({ role: "user", content: text, ...(images.length ? { images } : {}) });
+    view.history.push({ role: "user", content: translate ? translateRequest(translate, text) : text, ...(images.length ? { images } : {}), ...(translate ? { translate: translate.code } : {}) });
     onChange(view.history);
-    addQuestion(text, images);
+    addQuestion(text, images, 0, translate);
     view.busy = true;
     controller = new AbortController();
     const { signal } = controller;
@@ -340,7 +355,12 @@ export function createChatView({ list, quiet = false, labels = {}, shown = (text
       }
       else if (event.type === "turn") {
         showSources(bubble, event);
-        addSpeak(bubble);
+        // A translation: the answer is in the language the reader chose, and the conversation keeps that.
+        if (event.translated) {
+          const answer = view.history.findLast((message) => message.role === "assistant" && !message.tool_calls?.length);
+          if (answer) { answer.translated = event.translated; onChange(view.history); }
+        }
+        addSpeak(bubble, event.translated || null);
         // What the lookups showed is known now: the answer is shown once more, with titles for the paths in it.
         const before = view.documents.size;
         for (const item of [...(event.read || []), ...(event.seen || [])]) if (item.path && item.title) view.documents.set(item.path, { title: item.title, source: item.source });

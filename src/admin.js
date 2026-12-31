@@ -20,7 +20,7 @@ import { installKiwixTools, KIWIX_TOOLS_URL } from "./tools.js";
 import { installSearxng } from "./searxng.js";
 
 const UI_DIR = fileURLToPath(new URL("./ui/", import.meta.url));
-const STATIC = { "": "index.html", "index.html": "index.html", "app.js": "app.js", "chatview.js": "chatview.js", "markdown.js": "markdown.js", "speech.js": "speech.js", "style.css": "style.css" };
+const STATIC = { "": "index.html", "index.html": "index.html", "app.js": "app.js", "chatview.js": "chatview.js", "markdown.js": "markdown.js", "speech.js": "speech.js", "languages.js": "languages.js", "style.css": "style.css" };
 const CONTENT_TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8" };
 const MAX_LOG_LINES = 400;
 const MAX_FOLDERS = 500;
@@ -288,7 +288,7 @@ export function createAdmin({ getArviro, replace, guard, version, log = () => {}
     if (route !== "chat") throw new UserInputError("Unknown admin call.");
     const input = body && typeof body === "object" ? body : {};
     // Each turn is its own guard session: the repeat guard then catches loops within a turn, as it does per chat connection.
-    return chat.run({ messages: input.messages, model: input.model, signal, sessionKey: `chat:${Date.now()}:${Math.random()}`, web: input.web === true });
+    return chat.run({ messages: input.messages, model: input.model, signal, sessionKey: `chat:${Date.now()}:${Math.random()}`, web: input.web === true, translate: typeof input.translate === "string" ? input.translate : null });
   }
 
   return { api, stream, staticFile, reload, jobs };

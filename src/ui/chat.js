@@ -2,10 +2,13 @@
 // The addresses are relative, so the same page serves /chat/ (all sources) and /public/chat/ (public sources).
 // Earlier conversations are kept in this browser only; the server gets a conversation when a question is sent.
 import { createChatView, createPhotoPicker, el, LABELS } from "./chatview.js";
+import { LANGUAGES, languageByCode } from "./languages.js";
 
 const $ = (selector) => document.querySelector(selector);
 const STORE = `arviro-conversations:${location.pathname}`;
 const TOKEN = `arviro-chat-token:${location.pathname}`;
+// The language last chosen to translate into, on this device.
+const TRANSLATE_TO = `arviro-translate-to:${location.pathname}`;
 const MAX_CONVERSATIONS = 100;
 const TITLE_CHARS = 70;
 // A description of one sentence up to this length fits on its line in the list of sources.
@@ -25,7 +28,7 @@ const TEXTS = {
     unlisted: (address) => `Questions cannot be asked from this address yet. The owner adds "${address}" to server.allowedHosts in the configuration of Arviro.`,
     hello: (name) => `Ask a question; ${name} looks it up in the library.`,
     web: "Also search the internet", webNote: "The questions of this conversation also go to a search service on the internet.",
-    sources: "Sources", allSources: "All sources", kinds: { documents: "Documents", book: "Books and encyclopedias", map: "Maps" }, photo: "Photo",
+    sources: "Sources", allSources: "All sources", kinds: { documents: "Documents", book: "Books and encyclopedias", map: "Maps" }, photo: "Photo", translate: "Translate into", translateSend: "Translate", translateAsk: "Text to translate…",
     sourcesAll: (name) => `${name} searches all sources.`, sourcesSome: (name, count, total) => `${name} searches only the ${count} ticked ${count === 1 ? "source" : "sources"} of ${total}, in this conversation.`, sourcesNone: "Tick at least one source.", sourcesButton: (count, total) => (count < total ? `Sources: ${count} of ${total}` : "Sources: all"),
     labels: {},
   },
@@ -35,7 +38,7 @@ const TEXTS = {
     unlisted: (address) => `Vanaf dit adres kunnen nog geen vragen worden gesteld. De eigenaar zet "${address}" in server.allowedHosts in de configuratie van Arviro.`,
     hello: (name) => `Stel een vraag; ${name} zoekt het op in de bibliotheek.`,
     web: "Ook op internet zoeken", webNote: "De vragen van dit gesprek gaan ook naar een zoekdienst op internet.",
-    sources: "Bronnen", allSources: "Alle bronnen", kinds: { documents: "Documenten", book: "Boeken en encyclopedieën", map: "Kaarten" }, photo: "Foto",
+    sources: "Bronnen", allSources: "Alle bronnen", kinds: { documents: "Documenten", book: "Boeken en encyclopedieën", map: "Kaarten" }, photo: "Foto", translate: "Vertaal naar", translateSend: "Vertaal", translateAsk: "Tekst om te vertalen…",
     sourcesAll: (name) => `${name} zoekt in alle bronnen.`, sourcesSome: (name, count, total) => `${name} zoekt in dit gesprek alleen in de ${count} aangevinkte ${count === 1 ? "bron" : "bronnen"} van de ${total}.`, sourcesNone: "Vink minstens één bron aan.", sourcesButton: (count, total) => (count < total ? `Bronnen: ${count} van ${total}` : "Bronnen: alle"),
     labels: {
       thinking: "Denkt na…", thought: "Nagedacht", working: "Bezig…", stopped: "[gestopt]",
@@ -44,7 +47,7 @@ const TEXTS = {
       calculated: (expression, zone) => [expression ? `Uitgerekend: ${expression}` : "", zone ? `De tijd opgezocht in ${zone}` : ""].filter(Boolean).join("; "),
       readList: "Gelezen", noLookup: "Bij dit antwoord is niets opgezocht in de bibliotheek.", lookups: (count) => `${count} keer opgezocht`,
       token: "Voer eerst het token van de server in.", failed: (status) => `De server antwoordde ${status}.`,
-      photo: "Foto", removePhoto: "Foto weghalen", photos: (count) => (count === 1 ? "[foto]" : `[${count} foto's]`), photoFailed: "Deze foto kon niet worden geopend.", readAloud: "Voorlezen", stopReading: "Stop", noVoice: "Dit apparaat heeft geen stem voor deze taal.",
+      photo: "Foto", removePhoto: "Foto weghalen", photos: (count) => (count === 1 ? "[foto]" : `[${count} foto's]`), photoFailed: "Deze foto kon niet worden geopend.", readAloud: "Voorlezen", stopReading: "Stop", noVoice: "Dit apparaat heeft geen stem voor deze taal.", missingVoice: (names) => `Geen stem op dit apparaat voor: ${names}.`,
     },
   },
   de: {
@@ -53,7 +56,7 @@ const TEXTS = {
     unlisted: (address) => `Von dieser Adresse aus können noch keine Fragen gestellt werden. Der Besitzer trägt "${address}" in server.allowedHosts in der Konfiguration von Arviro ein.`,
     hello: (name) => `Stelle eine Frage; ${name} schlägt in der Bibliothek nach.`,
     web: "Auch im Internet suchen", webNote: "Die Fragen dieses Gesprächs gehen auch an einen Suchdienst im Internet.",
-    sources: "Quellen", allSources: "Alle Quellen", kinds: { documents: "Dokumente", book: "Bücher und Enzyklopädien", map: "Karten" }, photo: "Foto",
+    sources: "Quellen", allSources: "Alle Quellen", kinds: { documents: "Dokumente", book: "Bücher und Enzyklopädien", map: "Karten" }, photo: "Foto", translate: "Übersetzen in", translateSend: "Übersetzen", translateAsk: "Text zum Übersetzen…",
     sourcesAll: (name) => `${name} sucht in allen Quellen.`, sourcesSome: (name, count, total) => `${name} sucht in diesem Gespräch nur in ${count === 1 ? "der einen angekreuzten Quelle" : `den ${count} angekreuzten Quellen`} von ${total}.`, sourcesNone: "Kreuze mindestens eine Quelle an.", sourcesButton: (count, total) => (count < total ? `Quellen: ${count} von ${total}` : "Quellen: alle"),
     labels: {
       thinking: "Denkt nach…", thought: "Nachgedacht", working: "Arbeitet…", stopped: "[gestoppt]",
@@ -62,7 +65,7 @@ const TEXTS = {
       calculated: (expression, zone) => [expression ? `Berechnet: ${expression}` : "", zone ? `Die Uhrzeit in ${zone} nachgesehen` : ""].filter(Boolean).join("; "),
       readList: "Gelesen", noLookup: "Für diese Antwort wurde nichts in der Bibliothek nachgeschlagen.", lookups: (count) => `${count} Mal nachgeschlagen`,
       token: "Gib zuerst das Token des Servers ein.", failed: (status) => `Der Server antwortete mit ${status}.`,
-      photo: "Foto", removePhoto: "Foto entfernen", photos: (count) => (count === 1 ? "[Foto]" : `[${count} Fotos]`), photoFailed: "Dieses Foto ließ sich nicht öffnen.", readAloud: "Vorlesen", stopReading: "Stopp", noVoice: "Dieses Gerät hat keine Stimme für diese Sprache.",
+      photo: "Foto", removePhoto: "Foto entfernen", photos: (count) => (count === 1 ? "[Foto]" : `[${count} Fotos]`), photoFailed: "Dieses Foto ließ sich nicht öffnen.", readAloud: "Vorlesen", stopReading: "Stopp", noVoice: "Dieses Gerät hat keine Stimme für diese Sprache.", missingVoice: (names) => `Keine Stimme auf diesem Gerät für: ${names}.`,
     },
   },
   fr: {
@@ -71,7 +74,7 @@ const TEXTS = {
     unlisted: (address) => `Il n'est pas encore possible de poser des questions depuis cette adresse. Le propriétaire ajoute « ${address} » à server.allowedHosts dans la configuration d'Arviro.`,
     hello: (name) => `Posez une question ; ${name} cherche dans la bibliothèque.`,
     web: "Chercher aussi sur Internet", webNote: "Les questions de cette conversation sont aussi envoyées à un service de recherche sur Internet.",
-    sources: "Sources", allSources: "Toutes les sources", kinds: { documents: "Documents", book: "Livres et encyclopédies", map: "Cartes" }, photo: "Photo",
+    sources: "Sources", allSources: "Toutes les sources", kinds: { documents: "Documents", book: "Livres et encyclopédies", map: "Cartes" }, photo: "Photo", translate: "Traduire en", translateSend: "Traduire", translateAsk: "Texte à traduire…",
     sourcesAll: (name) => `${name} cherche dans toutes les sources.`, sourcesSome: (name, count, total) => `Dans cette conversation, ${name} ne cherche que dans ${count === 1 ? "la source cochée" : `les ${count} sources cochées`} sur ${total}.`, sourcesNone: "Cochez au moins une source.", sourcesButton: (count, total) => (count < total ? `Sources : ${count} sur ${total}` : "Sources : toutes"),
     labels: {
       thinking: "Réflexion…", thought: "Réflexion terminée", working: "En cours…", stopped: "[arrêté]",
@@ -80,7 +83,7 @@ const TEXTS = {
       calculated: (expression, zone) => [expression ? `Calcul : ${expression}` : "", zone ? `Heure consultée pour ${zone}` : ""].filter(Boolean).join(" ; "),
       readList: "Lu", noLookup: "Rien n'a été cherché dans la bibliothèque pour cette réponse.", lookups: (count) => (count === 1 ? "1 recherche" : `${count} recherches`),
       token: "Saisissez d'abord le jeton du serveur.", failed: (status) => `Le serveur a répondu ${status}.`,
-      photo: "Photo", removePhoto: "Retirer la photo", photos: (count) => (count === 1 ? "[photo]" : `[${count} photos]`), photoFailed: "Impossible d'ouvrir cette photo.", readAloud: "Lire à voix haute", stopReading: "Arrêter", noVoice: "Cet appareil n'a pas de voix pour cette langue.",
+      photo: "Photo", removePhoto: "Retirer la photo", photos: (count) => (count === 1 ? "[photo]" : `[${count} photos]`), photoFailed: "Impossible d'ouvrir cette photo.", readAloud: "Lire à voix haute", stopReading: "Arrêter", noVoice: "Cet appareil n'a pas de voix pour cette langue.", missingVoice: (names) => `Pas de voix sur cet appareil pour : ${names}.`,
     },
   },
 };
@@ -115,7 +118,7 @@ function remember(history) {
   // A photo is not kept on the device: it would soon fill the browser's storage. The question says how many it had.
   const photosOf = (message) => (message.role === "user" ? message.images?.length || message.photos || 0 : 0);
   const messages = history.filter((message) => (message.role === "user" || message.role === "assistant") && (message.content || photosOf(message)))
-    .map((message) => ({ role: message.role, content: message.content || "", ...(photosOf(message) ? { photos: photosOf(message) } : {}) }));
+    .map((message) => ({ role: message.role, content: message.content || "", ...(photosOf(message) ? { photos: photosOf(message) } : {}), ...(message.translate ? { translate: message.translate } : {}), ...(message.translated ? { translated: message.translated } : {}) }));
   if (!messages.length) return;
   if (!state.current) {
     state.current = { id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, title: "", updated: 0, messages: [] };
@@ -253,7 +256,9 @@ function send() {
   // With every source ticked nothing is said about sources: the conversation is not limited.
   const chosen = chosenSources();
   const limited = chosen.length < state.sources.length;
-  view.send(text, { url: "api/chat", headers, body: (messages) => ({ messages, web: state.web && $("#web").checked, ...(limited ? { sources: chosen } : {}) }) }, photos.take());
+  // With "Translate into" ticked the question is a text to translate, into the chosen language, and nothing else.
+  const translate = $("#translate").checked ? languageByCode($("#translate-to").value) : null;
+  view.send(text, { url: "api/chat", headers, body: (messages) => ({ messages, web: state.web && $("#web").checked, ...(limited ? { sources: chosen } : {}), ...(translate ? { translate: translate.code } : {}) }) }, photos.take(), { translate });
 }
 
 /** The ids of the ticked sources. */
@@ -359,6 +364,13 @@ function showSources(chosen = null) {
   describeSources();
 }
 
+/** The switch to translate: the button and the question box say what a question then is. */
+function setTranslate(on) {
+  $("#translate").checked = Boolean(on);
+  $("#send").textContent = on ? texts.translateSend : texts.send;
+  $("#input").placeholder = on ? texts.translateAsk : texts.ask;
+}
+
 /** The switch of the conversation on the page, and the line that says what it means. */
 function setWeb(on) {
   $("#web").checked = Boolean(on) && state.web;
@@ -369,6 +381,7 @@ function newChat() {
   view.reset();
   state.current = null;
   setWeb(false);
+  setTranslate(false);
   showSources();
   showHello();
   $("#input").focus();
@@ -377,7 +390,7 @@ function newChat() {
 function showList() {
   const day = (time) => new Date(time).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
   const items = state.conversations.map((conversation) => el("li", {}, [
-    el("button", { type: "button", class: "link grow", onclick: () => { state.current = conversation; view.show(conversation.messages, conversation.titles && typeof conversation.titles === "object" ? conversation.titles : {}); setWeb(conversation.web === true); showSources(conversation.sources); $("#hello").classList.add("hidden"); $("#list").close(); } }, [
+    el("button", { type: "button", class: "link grow", onclick: () => { state.current = conversation; view.show(conversation.messages, conversation.titles && typeof conversation.titles === "object" ? conversation.titles : {}); setWeb(conversation.web === true); setTranslate(false); showSources(conversation.sources); $("#hello").classList.add("hidden"); $("#list").close(); } }, [
       el("span", { text: conversation.title || "…" }), el("span", { class: "muted", text: ` ${day(conversation.updated)}` }),
     ]),
     el("button", { type: "button", class: "secondary small", text: texts.remove, onclick: () => {
@@ -404,6 +417,12 @@ function init() {
   $("#stop").addEventListener("click", () => view.stop());
   $("#new").addEventListener("click", newChat);
   $("#web").addEventListener("change", () => setWeb($("#web").checked));
+  // The languages to translate into, by the names their speakers know them by; the last one chosen comes back.
+  const first = stored(TRANSLATE_TO);
+  $("#translate-to").replaceChildren(...LANGUAGES.map((item) => el("option", { value: item.code, text: item.native })));
+  $("#translate-to").value = languageByCode(first)?.code || (language === "en" ? "nl" : "en");
+  $("#translate-to").addEventListener("change", () => { store(TRANSLATE_TO, $("#translate-to").value); setTranslate(true); });
+  $("#translate").addEventListener("change", () => setTranslate($("#translate").checked));
   $("#sources-all").addEventListener("change", () => {
     for (const box of document.querySelectorAll("#sources-list input.sourcebox")) box.checked = $("#sources-all").checked;
     describeSources();
