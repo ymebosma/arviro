@@ -11,7 +11,7 @@ const FILE_END = /\.(?:md|txt|pdf|html?|docx?|odt|epub|csv|json|zim|pbf)$/i;
 const SOURCES_LINE = /^(?:bron|bronnen|source|sources|quelle|quellen|référence|références|fuente|fuentes)\s?:/i;
 // Arviro's own notes in an answer ("[The answer was cut off …]", "[Arviro did not find …]") are for the reader's
 // eyes; a note in square brackets that the model wrote ("[Let op: …]") is read.
-const ARVIRO_NOTES = ["[Arviro ", "[The answer ", "[The model "];
+const ARVIRO_NOTES = ["[Arviro ", "[The answer ", "[The model ", "[The translation "];
 
 /** The plain text of an inline Markdown tree. */
 function inlineText(parts) {
@@ -89,11 +89,14 @@ const SCRIPTS = [
   { test: /\p{Script=Han}/gu, lang: ["zh"] },
   { test: /\p{Script=Cyrillic}/gu, lang: null },
   { test: /\p{Script=Greek}/gu, lang: ["el"] },
-  { test: /\p{Script=Arabic}/gu, lang: ["ar"] },
+  { test: /\p{Script=Arabic}/gu, lang: "arabic" },
   { test: /\p{Script=Hebrew}/gu, lang: ["he"] },
   { test: /\p{Script=Thai}/gu, lang: ["th"] },
   { test: /\p{Script=Devanagari}/gu, lang: ["hi"] },
+  { test: /\p{Script=Ethiopic}/gu, lang: ["ti", "am"] },
 ];
+// Letters of the Arabic script that Persian writes and Arabic does not.
+const PERSIAN = /[پچژگکی]/u;
 const LATIN = /\p{Script=Latin}/gu;
 // Letters that only Ukrainian or only Russian writes; a short text has neither, and is read in either voice.
 const UKRAINIAN = /[іїєґІЇЄҐ]/u;
@@ -105,12 +108,15 @@ const SMALL_WORDS = {
   nl: "de het een en van ik je niet is dat op te zijn met voor waar hoe wat er naar bij ook maar dit deze of per in over tot als om uur dag keer geen meer stuks",
   en: "the and of to is in that it you for are with what where how this not be on your can",
   de: "der die das und ist nicht ich du sie ein eine wo wie was mit für auf zu den dem bitte",
-  fr: "le la les et est une un des du que qui pas où je vous il dans pour avec ce votre l d qu",
+  fr: "le la les et est une un des du que qui pas où je vous il dans pour avec ce votre",
   es: "el la los las y es un una que no dónde donde está por para con en mi más usted hay",
   it: "il lo gli e è un una che di non dove come per con sono questo",
   pt: "o os as e é um uma que de não onde como para com está você",
 };
 const WORDS = Object.fromEntries(Object.entries(SMALL_WORDS).map(([lang, words]) => [lang, new Set(words.split(" "))]));
+// French words that are cut off before a vowel: they count only with their apostrophe ("l'eau", "qu'il"), not in
+// "1 l p/d" (litres per person per day).
+const ELIDED = new Set(["l", "d", "qu", "j", "n", "c"]);
 // Letters that only one of these languages writes count twice; those that Dutch writes too ("coördinaten", "à 2
 // per keer") count once.
 const LETTERS = [
@@ -124,8 +130,14 @@ const MARGIN = 2;
 function latinScores(text) {
   const scores = Object.fromEntries(Object.keys(WORDS).map((lang) => [lang, 0]));
   const lower = String(text).toLowerCase();
-  // "l'arrivée", "d'eau": the elided word counts by itself.
-  for (const word of new Set(lower.split(/[^\p{L}]+/u))) for (const lang of Object.keys(WORDS)) if (WORDS[lang].has(word)) scores[lang] += 1;
+  const words = new Set();
+  for (const [, word, apostrophe] of lower.matchAll(/(\p{L}+)(['’]?)/gu)) {
+    if (ELIDED.has(word)) { if (apostrophe) words.add(`${word}'`); } else words.add(word);
+  }
+  for (const word of words) {
+    if (word.endsWith("'")) { scores.fr += 1; continue; }
+    for (const lang of Object.keys(WORDS)) if (WORDS[lang].has(word)) scores[lang] += 1;
+  }
   for (const { letters, lang, weight } of LETTERS) for (const letter of letters) if (lower.includes(letter)) scores[lang] += weight;
   return scores;
 }
@@ -161,6 +173,7 @@ export function languagesOf(text, fallback, base = fallback) {
     // A word or two in another script in a Latin paragraph ("the word хліб") does not make it that language;
     // a transcription in Latin letters behind a line in another script does not take it away.
     if (count === 0 || count < latin / 3) continue;
+    if (lang === "arabic") return PERSIAN.test(value) ? ["fa", "ar"] : ["ar", "fa"];
     if (lang) return lang;
     return UKRAINIAN.test(value) ? ["uk", "ru"] : RUSSIAN.test(value) ? ["ru", "uk"] : ["uk", "ru"];
   }
@@ -183,8 +196,10 @@ export function voiceFor(voices, lang) {
 }
 
 /**
- * The reader of a page: one answer at a time. `speak(answer, onDone)` reads it, paragraph by paragraph in the voice
- * of its language, and returns false when the device has no voice for any of it; `stop()` ends it.
+ * The reader of a page: one answer at a time. `speak(answer, onDone, { lang })` reads it, paragraph by paragraph in the
+ * voice of its language (`lang`: the language the answer is in, as a translation says it), and returns { started,
+ * missing }: whether anything is read, and the languages the device has no voice for (a paragraph in one of them is
+ * left out); `stop()` ends it.
  */
 export function createReader({ synth = globalThis.speechSynthesis, Utterance = globalThis.SpeechSynthesisUtterance, language = globalThis.navigator?.language || "en" } = {}) {
   let done = null;
@@ -201,17 +216,28 @@ export function createReader({ synth = globalThis.speechSynthesis, Utterance = g
     available,
     stop,
     get speaking() { return Boolean(done); },
-    speak(answer, onDone = () => {}) {
+    speak(answer, onDone = () => {}, { lang = null } = {}) {
       stop();
-      if (!available) return false;
+      if (!available) return { started: false, missing: [] };
       const voices = synth.getVoices();
       const parts = speakableParts(answer);
-      const base = answerLanguage(parts, language) || language;
+      const base = lang || answerLanguage(parts, language) || language;
+      const own = String(language).toLowerCase().split("-")[0];
+      const missing = new Set();
       const lines = parts.map((text) => {
-        const voice = languagesOf(text, language, base).map((lang) => voiceFor(voices, lang)).find(Boolean);
+        const wanted = languagesOf(text, language, base);
+        const voice = wanted.map((code) => voiceFor(voices, code)).find(Boolean);
+        // A paragraph in another language that only the reader's own voice could read is not read (a Dutch voice
+        // reading Somali or Tigrinya helps no one), and the line under the button names its language.
+        const first = String(wanted[0]).toLowerCase().split("-")[0];
+        const used = voice ? String(voice.lang).toLowerCase().replace("_", "-").split("-")[0] : null;
+        if (first !== own && (!voice || used === own)) {
+          missing.add(first);
+          return null;
+        }
         return voice ? { text, voice } : null;
       }).filter(Boolean);
-      if (!lines.length) return false;
+      if (!lines.length) return { started: false, missing: [...missing] };
       done = onDone;
       lines.forEach((line, index) => {
         const utterance = new Utterance(line.text);
@@ -221,7 +247,7 @@ export function createReader({ synth = globalThis.speechSynthesis, Utterance = g
         utterance.onerror = () => { if (done === onDone) stop(); };
         synth.speak(utterance);
       });
-      return true;
+      return { started: true, missing: [...missing] };
     },
   };
 }

@@ -207,8 +207,11 @@ test("the settings of a run are said in words", () => {
 });
 
 test("a request to translate a given text is counted by itself: it needs no lookup", () => {
-  const [item] = loadEvalQuestions(write("translate.json", [{ question: "Vertaal naar het Spaans: Waar is de dichtstbijzijnde dokter?", expect: "translate", facts: [["médico"]] }]));
+  const [item, button] = loadEvalQuestions(write("translate.json", [{ question: "Vertaal naar het Spaans: Waar is de dichtstbijzijnde dokter?", expect: "translate", facts: [["médico"]] }, { question: "Waar is de dokter?", translate: "es" }]));
   assert.equal(item.expect, "translate");
+  // Asked the way the Translate choice asks: the question is the text.
+  assert.deepEqual([button.expect, button.translate], ["translate", "es"]);
+  assert.throws(() => loadEvalQuestions(write("translate-wrong.json", [{ question: "Hallo?", translate: "klingon" }])), /"translate" is the code of a language/);
   const row = (extra) => ({ question: "q", model: "m", searched: [], reads: 0, answer: "x", seconds: 2, factsFound: 1, factsTotal: 1, missing: [], rightSource: null, notFoundOk: null, empty: false, unverified: [], ...extra });
   const rows = [row({ searched: ["library"], reads: 1 }), row({ translation: true }), row({ translation: true, searched: ["maps"] })];
   const summary = summarize("m", rows);

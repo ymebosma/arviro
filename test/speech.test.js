@@ -44,6 +44,9 @@ test("the language of a paragraph goes by its script, and in the Latin script by
   assert.equal(languageOf("Ви тут у безпеці. → vi toet oe bezpetsi", "nl"), "uk");
   assert.deepEqual(languagesOf("Вода тут", "nl"), ["uk", "ru"]);
   assert.equal(languageOf("Πού είναι ο γιατρός;", "nl"), "el");
+  assert.equal(languageOf("أين أقرب طبيب؟", "nl"), "ar");
+  assert.equal(languageOf("نزدیک‌ترین پزشک کجاست؟", "nl"), "fa");
+  assert.deepEqual(languagesOf("ሓኪም ኣበይ ኣሎ?", "nl"), ["ti", "am"]);
   assert.equal(languageOf("最近的医生在哪里", "nl"), "zh");
   assert.equal(languageOf("お医者さんはどこですか", "nl"), "ja");
   // A translation in another language of the Latin script is read in that language; the reader's language wins when
@@ -58,6 +61,8 @@ test("the language of a paragraph goes by its script, and in the Latin script by
   // A word in another script inside a Dutch sentence does not change the language.
   assert.equal(languageOf("Het Oekraïense woord voor brood is хліб, uitgesproken als chlib.", "nl"), "nl");
   assert.equal(languageOf("Fermez l'arrivée d'eau avant de démonter le robinet.", "nl-NL"), "fr");
+  // "l" and "d" are French only with their apostrophe: "2,5–3 l p/d" is litres per person per day.
+  assert.equal(languageOf("FEMA, —, 1 gallon p/d. WHO, 2,5–3 l p/d", "nl-NL"), "nl-NL");
 });
 
 test("the lines of a Dutch dose table stay Dutch: a word or a letter that another language shares does not switch the voice", () => {
@@ -107,7 +112,7 @@ test("the reader reads paragraph by paragraph in the voice of each, says so when
   class Utterance { constructor(text) { this.text = text; } }
   const reader = createReader({ synth, Utterance, language: "nl-NL" });
   let ended = 0;
-  assert.equal(reader.speak("Vertaling:\n\nДе найближчий лікар?", () => { ended += 1; }), true);
+  assert.deepEqual(reader.speak("Vertaling:\n\nДе найближчий лікар?", () => { ended += 1; }), { started: true, missing: [] });
   assert.deepEqual(spoken.map((utterance) => [utterance.text, utterance.voice.name]), [["Vertaling:", "nl"], ["Де найближчий лікар?", "uk"]]);
   assert.equal(reader.speaking, true);
   spoken.at(-1).onend();
@@ -122,13 +127,26 @@ test("the reader reads paragraph by paragraph in the voice of each, says so when
   assert.ok(cancelled >= 2);
   // A short Cyrillic line goes to the Ukrainian or the Russian voice, whichever the device has.
   const russianOnly = createReader({ synth: { ...synth, getVoices: () => [{ name: "ru", lang: "ru-RU", localService: true }] }, Utterance, language: "nl-NL" });
-  assert.equal(russianOnly.speak("Вода тут"), true);
+  assert.deepEqual(russianOnly.speak("Вода тут"), { started: true, missing: [] });
   assert.equal(spoken.at(-1).voice.name, "ru");
   // No voice for the language, or nothing to read: false, and nothing is spoken.
   const before = spoken.length;
-  assert.equal(reader.speak("最近的医生在哪里"), false);
-  assert.equal(reader.speak("```\ncode\n```"), false);
+  assert.deepEqual(reader.speak("最近的医生在哪里"), { started: false, missing: ["zh"] });
+  assert.deepEqual(reader.speak("```\ncode\n```"), { started: false, missing: [] });
   assert.equal(spoken.length, before);
+  // A French line on a device without a French voice is not read by the Dutch voice, and that is said; the Dutch
+  // line beside it is read.
+  spoken.length = 0;
+  assert.deepEqual(reader.speak("Fermez l'arrivée d'eau avant de démonter le robinet."), { started: false, missing: ["fr"] });
+  assert.deepEqual(reader.speak("In het Frans:\n\nFermez l'arrivée d'eau avant de démonter le robinet."), { started: true, missing: ["fr"] });
+  assert.deepEqual(spoken.map((utterance) => utterance.text), ["In het Frans:"]);
+  // A translation into Somali, which the small words do not tell, says its language: no voice, so not read.
+  assert.deepEqual(reader.speak("Biyaha karkari ka hor intaadan cabbin.", () => {}, { lang: "so" }), { started: false, missing: ["so"] });
+  // A translation says its language: a short line that the small words would not tell is read in it.
+  const spanish = createReader({ synth: { ...synth, getVoices: () => [{ name: "nl", lang: "nl-NL", localService: true }, { name: "es", lang: "es-ES", localService: true }] }, Utterance, language: "nl-NL" });
+  spoken.length = 0;
+  assert.deepEqual(spanish.speak("Cierre la llave de paso antes de que hiele.", () => {}, { lang: "es" }), { started: true, missing: [] });
+  assert.equal(spoken.at(-1).voice.name, "es");
   // A browser without speech: no reader.
   assert.equal(createReader({ synth: undefined, Utterance: undefined }).available, false);
 });

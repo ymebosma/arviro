@@ -201,7 +201,8 @@ export function startHttpServer(arviro, { guard, version, log = () => {}, admin:
       const chosen = current.config.chat.model || (await chat.models().catch(() => []))[0];
       // `web`: the reader switched the web on for this conversation; it counts when the owner has switched it on too.
       // `sources`: the sources the reader chose for this conversation, by their ids; those outside the scope do not count.
-      const events = chat.run({ messages: conversationFrom(body), model: chosen, signal: controller.signal, sessionKey: `page:${scope}:${Date.now()}:${Math.random()}`, scope, answersOnly: true, web: body?.web === true, sources: chosenSources(body) });
+      // `translate`: the reader chose to have the question translated into this language (src/ui/languages.js).
+      const events = chat.run({ messages: conversationFrom(body), model: chosen, signal: controller.signal, sessionKey: `page:${scope}:${Date.now()}:${Math.random()}`, scope, answersOnly: true, web: body?.web === true, sources: chosenSources(body), translate: typeof body?.translate === "string" ? body.translate : null });
       for await (const event of events) {
         if (!started) { res.writeHead(200, { "content-type": "application/x-ndjson; charset=utf-8", "cache-control": "no-store", "x-accel-buffering": "no" }); started = true; }
         res.write(`${JSON.stringify(event)}\n`);

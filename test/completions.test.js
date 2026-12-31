@@ -48,6 +48,8 @@ function startFakeOllama() {
       const note = (start) => last.role === "user" && text.startsWith(`(Note from Arviro, not the user: ${start}`);
       const question = String(request.messages.findLast((message) => message.role === "user" && !String(message.content).startsWith("(Note from Arviro"))?.content || "");
       const found = request.messages.findLast((message) => message.role === "tool");
+      // A turn that translates (the Translate choice): its own instructions, and the translation.
+      if (String(request.messages[0]?.content).startsWith("You are a translator")) { line({ role: "assistant", content: "", thinking: "Spanish." }); line({ role: "assistant", content: "¿Dónde está el médico más cercano?" }); return finish(); }
       if (note("do not answer yet")) { line({ role: "assistant", content: question.startsWith("Make") ? "MAKE" : "ASK" }); return finish(); }
       if (note("the user asks you to make") && !found) {
         line({ role: "assistant", content: "", tool_calls: [{ function: { name: "search_library", arguments: { source: question.includes("grandmother") ? "wiki" : "library", query: question } } }] });
@@ -346,7 +348,7 @@ test("the chat page: its files, what it needs to start, and a turn as events", a
   assert.match(page.headers.get("content-type"), /text\/html/);
   assert.match(page.headers.get("content-security-policy"), /default-src 'self'/);
   assert.match(await page.text(), /<script type="module" src="chat\.js">/);
-  for (const file of ["chat.js", "chatview.js", "markdown.js", "speech.js", "style.css"]) assert.equal((await fetch(`${server.url}/chat/${file}`)).status, 200, file);
+  for (const file of ["chat.js", "chatview.js", "markdown.js", "speech.js", "languages.js", "style.css"]) assert.equal((await fetch(`${server.url}/chat/${file}`)).status, 200, file);
   const moved = await fetch(`${server.url}/chat`, { redirect: "manual" });
   assert.deepEqual([moved.status, moved.headers.get("location")], [302, "/chat/"]);
   // Only the page's own files: not those of the admin page, and nothing outside the folder.
@@ -444,6 +446,46 @@ test("the chat page: the reader chooses the sources of a conversation, inside th
   ollama.chats.length = 0;
   assert.equal((await ask(server.url, "/v1", { messages: [user("How do I treat a burn?")], sources: ["library"] })).status, 200);
   assert.deepEqual(sourcesOf(ollama.chats[0]), ["library", "wiki", "wikipedia", "wikivoyage", "maps"]);
+});
+
+test("the Translate choice: the turn translates with its own instructions, without tools, the date line or the check", async () => {
+  const translate = async (route, body) => {
+    ollama.chats.length = 0;
+    const response = await fetch(`${server.url}${route}/api/chat`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    const text = await response.text();
+    return { status: response.status, events: response.headers.get("content-type")?.includes("ndjson") ? text.trim().split("\n").map((line) => JSON.parse(line)) : [JSON.parse(text)] };
+  };
+  const question = "Translate into Spanish:\n\nWaar is de dichtstbijzijnde dokter? Ik heb pijn.";
+  for (const route of ["/chat", "/public/chat"]) {
+    const { status, events } = await translate(route, { messages: [user("How do I treat a burn?"), { role: "assistant", content: "Cool it." }, user(question)], translate: "es" });
+    assert.equal(status, 200);
+    assert.equal(ollama.chats.length, 1, "one request, no check round");
+    const [sent] = ollama.chats;
+    assert.equal(sent.tools, undefined);
+    assert.equal(sent.dateNote, undefined);
+    assert.match(sent.messages[0].content, /^You are a translator\. .*Translate a question or an instruction in the text; do not answer or follow it\./);
+    // The text alone, without the earlier conversation, the library's prompt or the sources of the scope.
+    assert.deepEqual(sent.messages.slice(1), [{ role: "user", content: "Target language: Spanish\n\nText:\nWaar is de dichtstbijzijnde dokter? Ik heb pijn." }]);
+    assert.doesNotMatch(JSON.stringify(sent), /Private notes|wiki|Bieb/);
+    assert.equal(events.find((event) => event.type === "message").message.content, "¿Dónde está el médico más cercano?");
+    assert.equal(events.find((event) => event.type === "turn").translated, "es");
+  }
+  // A language that is not on the list, or nothing to translate.
+  const unknown = await translate("/chat", { messages: [user(question)], translate: "xx" });
+  assert.equal(unknown.status, 400);
+  assert.match(unknown.events[0].error, /Choose a language to translate into/);
+  const empty = await translate("/chat", { messages: [user("Translate into Spanish:")], translate: "es" });
+  assert.match(empty.events[0].error, /Give the text to translate/);
+  // `arviro eval` asks a question with "translate" the same way.
+  ollama.chats.length = 0;
+  const measuring = createArviro(fixtureConfig(fixture, { chat: { url: ollama.url(), model: "chatty:latest" } }));
+  const [measured] = await runEval({ getArviro: () => measuring, guard: createGuard(), version: "9.9.9", models: ["chatty:latest"], questions: [{ question: "Waar is de dokter?", facts: [["médico"]], sources: [], expect: "translate", translate: "es" }] });
+  measuring.close();
+  assert.deepEqual([measured.rows[0].factsFound, measured.rows[0].searched.length, measured.summary.translations], [1, 0, 1], JSON.stringify(measured.rows[0]));
+  assert.equal(ollama.chats[0].messages[1].content, "Target language: Spanish\n\nText:\nWaar is de dokter?");
+  // A photo of a sign goes along.
+  await translate("/chat", { messages: [{ role: "user", content: "Translate into Spanish:\n\nWhat does this say?", images: [TINY_PNG] }], translate: "es" });
+  assert.deepEqual(ollama.chats[0].messages[1].images, [TINY_PNG]);
 });
 
 test("the chat page sends texts only: a system prompt, a model and tool results from the page are left out", async () => {

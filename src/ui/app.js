@@ -1,5 +1,6 @@
 // The admin page. Talks to /admin/api/ (see src/admin.js); no framework, no external files.
 import { createChatView, createPhotoPicker, el } from "./chatview.js";
+import { LANGUAGES, languageByCode } from "./languages.js";
 
 const $ = (selector) => document.querySelector(selector);
 const state = { overview: null, token: sessionStorage.getItem("arviro-token") || "", polling: null, folder: null, lastCheck: null };
@@ -346,11 +347,13 @@ function sendChat() {
   if (!model) return toast("Choose a model first.", true);
   localStorage.setItem("arviro-chat-model", model);
   input.value = "";
+  // With "translate into" ticked the message is a text to translate, and nothing else.
+  const translate = $("#chat-translate").checked ? languageByCode($("#chat-translate-to").value) : null;
   chat.view.send(text, {
     url: "/admin/api/chat",
     headers: () => (state.token ? { authorization: `Bearer ${state.token}` } : {}),
-    body: (messages) => ({ messages, model, web: $("#chat-web").checked }),
-  }, chat.photos.take());
+    body: (messages) => ({ messages, model, web: $("#chat-web").checked, ...(translate ? { translate: translate.code } : {}) }),
+  }, chat.photos.take(), { translate });
 }
 
 /** What a tab asks the server for by itself, when it does not have it yet. */
@@ -383,7 +386,10 @@ function init() {
   $("#chat-stop").addEventListener("click", () => chat.view.stop());
   chat.photos = createPhotoPicker({ button: $("#chat-photo"), input: $("#chat-photo-input"), strip: $("#chat-photos"), onError: (message) => toast(message, true) });
   // A new conversation starts without the web, like every conversation.
-  $("#chat-new").addEventListener("click", () => { chat.view.reset(); $("#chat-web").checked = false; });
+  $("#chat-new").addEventListener("click", () => { chat.view.reset(); $("#chat-web").checked = false; $("#chat-translate").checked = false; });
+  $("#chat-translate-to").replaceChildren(...LANGUAGES.map((item) => el("option", { value: item.code, text: item.native })));
+  $("#chat-translate-to").value = languageByCode(localStorage.getItem("arviro-translate-to"))?.code || "en";
+  $("#chat-translate-to").addEventListener("change", () => { localStorage.setItem("arviro-translate-to", $("#chat-translate-to").value); $("#chat-translate").checked = true; });
   $("#chat-model").addEventListener("change", () => localStorage.setItem("arviro-chat-model", $("#chat-model").value));
   $("#token-form").addEventListener("submit", (event) => {
     event.preventDefault();

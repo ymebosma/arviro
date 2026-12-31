@@ -8,6 +8,7 @@ import { saysNotFound } from "./answers.js";
 import { createChat, outsideCode, unloadModel } from "./chat.js";
 import { ConfigError } from "./config.js";
 import { cleanImage, MAX_IMAGE_BYTES, MAX_IMAGES } from "./images.js";
+import { languageByCode, translateRequest } from "./ui/languages.js";
 import { normalizeComparable } from "./text.js";
 import { WEB_SOURCE } from "./web.js";
 
@@ -19,7 +20,8 @@ const MAX_QUESTIONS = 500;
  * { question, source?: id or [ids], facts?: [[alternatives], ...], expect?: "answer" | "not-found" | "make" | "translate", image?: file or [files] }.
  * "make" is a request to make something in code (a page, a script, a drawing); see `madeProblem`.
  * "translate" is a request to translate a text the question gives: it needs no lookup, and a question inside the text
- * is to be translated, not answered (the facts can hold words of the translation).
+ * is to be translated, not answered (the facts can hold words of the translation). `translate: "es"` asks it the way
+ * the Translate choice of the chat page does: the question is the text, and the turn only translates it.
  * `image` is a photo that goes with the question (JPEG, PNG, WebP or GIF), relative to the questions file.
  * A source matches when a searched source id equals it or starts with it ("wikipedia" matches "wikipedia_nl_all").
  */
@@ -52,7 +54,9 @@ export function loadEvalQuestions(file) {
     if (!item || typeof item !== "object" || typeof item.question !== "string" || item.question.trim().length < 2) throw new ConfigError(`${label} needs a "question".`);
     const facts = (item.facts ?? []).map((fact) => (Array.isArray(fact) ? fact : [fact]).map(String).filter((alternative) => alternative.trim()));
     if (facts.some((fact) => !fact.length)) throw new ConfigError(`${label}: every fact needs at least one wording.`);
-    const expect = item.expect ?? "answer";
+    const translateTo = item.translate == null ? null : languageByCode(item.translate);
+    if (item.translate != null && !translateTo) throw new ConfigError(`${label}: "translate" is the code of a language, such as "es".`);
+    const expect = item.expect ?? (translateTo ? "translate" : "answer");
     if (!["answer", "not-found", "make", "translate"].includes(expect)) throw new ConfigError(`${label}: "expect" is "answer", "not-found", "make" or "translate".`);
     const sources = item.source == null ? [] : (Array.isArray(item.source) ? item.source : [item.source]).map(String);
     // Where the answer stands, for `--places`: a document of a source, and the page (of the file, for a PDF) or the
@@ -68,7 +72,7 @@ export function loadEvalQuestions(file) {
     const words = (item.words ?? []).map(String).filter((wording) => wording.trim().length >= 2);
     const images = (item.image == null ? [] : Array.isArray(item.image) ? item.image : [item.image]).map((given) => photoFrom(given, file, label));
     if (images.length > MAX_IMAGES) throw new ConfigError(`${label}: at most ${MAX_IMAGES} images.`);
-    return { question: item.question.trim(), sources, facts, expect, ...(item.note ? { note: String(item.note) } : {}), ...(places.length ? { places } : {}), ...(words.length ? { words } : {}), ...(images.length ? { images } : {}) };
+    return { question: item.question.trim(), sources, facts, expect, ...(item.note ? { note: String(item.note) } : {}), ...(places.length ? { places } : {}), ...(words.length ? { words } : {}), ...(images.length ? { images } : {}), ...(translateTo ? { translate: translateTo.code } : {}) };
   });
 }
 
@@ -396,7 +400,9 @@ async function askOne(chat, model, item, sessionKey, web = false) {
   // The web pages that were read, each counted once however many parts of it were read.
   const webPages = new Set();
   try {
-    for await (const event of chat.run({ messages: [{ role: "user", content: item.question, ...(item.images ? { images: item.images } : {}) }], model, sessionKey, web })) {
+    const language = item.translate ? languageByCode(item.translate) : null;
+    const content = language ? translateRequest(language, item.question) : item.question;
+    for await (const event of chat.run({ messages: [{ role: "user", content, ...(item.images ? { images: item.images } : {}) }], model, sessionKey, web, ...(language ? { translate: language.code } : {}) })) {
       if (event.type === "tool" && event.name === "search_library") {
         row.searched.push(String(event.args?.source || ""));
         if (web && event.args?.source === WEB_SOURCE) row.webSearches += 1;
